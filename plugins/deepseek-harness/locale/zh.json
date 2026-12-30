@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent Usage · 用量分析",
+    "description": "在侧栏打开「用量分析」，查看本机 Harness 或全部 Agent 的模型费用、项目排行、会话明细和额度快照。依赖 Agent Usage 1.4 或更新版。"
+  }
+}

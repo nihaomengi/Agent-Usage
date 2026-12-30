@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent Usage",
+    "description": "Inspect local model costs, usage trends, sessions, projects and quota snapshots inside DeepSeek Harness. Requires Agent Usage 1.4 or later."
+  }
+}
