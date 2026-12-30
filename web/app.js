@@ -21,6 +21,9 @@ const palette = [
   "#9e8ed9",
 ];
 const paths = {
+  outside: "M7 17 17 7M7 7h10v10",
+  accounts:
+    "M20 21v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z",
   overview: "M3 4h7v7H3z M14 4h7v4h-7z M3 15h7v5H3z M14 12h7v8h-7z",
   project:
     "M3 7V5a1.5 1.5 0 0 1 1.5-1.5H10l2 3h7.5A1.5 1.5 0 0 1 21 8v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18",
@@ -81,6 +84,7 @@ const pages = {
   quota: "额度与账单",
   pivot: "透视表",
   race: "动态排行",
+  accounts: "账号中心",
   source: "接入中心",
   settings: "偏好设置",
 };
@@ -241,6 +245,9 @@ async function api(url, data) {
     method: data ? "POST" : "GET",
     headers: {
       "X-Agent-Usage": "dashboard",
+      ...(["account", "client"].includes(url)
+        ? { "X-Usage-Session": info.nonce }
+        : {}),
       "Content-Type": "application/json",
     },
     body: data ? JSON.stringify(data) : undefined,
@@ -249,7 +256,8 @@ async function api(url, data) {
   if (!r.ok) throw Error(value.error || "请求失败");
   return value;
 }
-const isReport = () => !["quota", "source", "settings"].includes(state.page);
+const isReport = () =>
+  !["quota", "source", "settings", "accounts"].includes(state.page);
 const empty = (heading, detail, button = true) =>
   `<div class="empty"><strong>${esc(heading)}</strong>${esc(detail)}<br>${button ? btn("nav", "接入数据源", "", "primary", "source") : ""}</div>`;
 const nav = () => {
@@ -285,6 +293,7 @@ function chrome() {
       "   ·   " +
       (doc ? n(doc.summary.requests) + " 条用量记录" : "正在读取")
     : {
+        accounts: "登录、授权与余额查询",
         source: "数据源、API 与客户端插件",
         quota: "账户快照与当月预算 · 独立于报表日期",
         settings: "外观、币种与模型价格",
@@ -295,6 +304,7 @@ function chrome() {
       ? "上次扫描 " + dateTime(info.at).slice(-5)
       : "本机运行";
   document.querySelector(".lamp").classList.toggle("busy", !!info?.busy);
+  const billing = ["quota", "accounts"].includes(state.page);
   $("toolbar").innerHTML =
     (isReport()
       ? seg(
@@ -307,9 +317,9 @@ function chrome() {
       ? ""
       : btn(
           "refresh",
-          icon("refresh") + (state.page === "quota" ? "查询账户" : ""),
-          state.page === "quota" ? "查询已配置的账户" : "刷新数据",
-          state.page === "quota" ? "box" : "box square",
+          icon("refresh") + (billing ? "查询账户" : ""),
+          billing ? "查询已配置的账户" : "刷新数据",
+          billing ? "box" : "box square",
         )) +
     (isReport()
       ? btn("export", icon("down"), "导出当前表格 CSV", "box square")
@@ -340,6 +350,11 @@ async function load(force = false) {
   if (force || !info) {
     [info, quotas] = await Promise.all([api("status"), api("quotas")]);
     if (seq !== request) return;
+  }
+  if (state.page === "source") {
+    const clients = await api("clients");
+    if (seq !== request) return;
+    clientList = clients;
   }
   chrome();
   if (isReport()) {
@@ -572,7 +587,7 @@ function quotaOverview() {
   const q = list.find((v) => v.kind === "window" && !expired(v)) || list[0];
   const title = `<div class="cardhead"><h2>额度监测</h2>${btn("nav", "全部 " + icon("right"), "查看额度与账单", "link", "quota")}</div>`;
   if (!q)
-    return `<section class="card quota">${title}${empty("尚未获取额度", "接入账户或设置月度预算。", false)}${btn("nav", "添加额度来源", "", "box", "source")}</section>`;
+    return `<section class="card quota">${title}${empty("尚未获取额度", "接入账户或设置月度预算。", false)}${btn("nav", "添加额度来源", "", "box", "accounts")}</section>`;
   const v = q.remaining ?? q.used,
     ratio = q.limit ? Math.min(100, Math.max(0, (v / q.limit) * 100)) : null;
   const c = expired(q)
@@ -939,14 +954,15 @@ const manualProviders = [
   "月之暗面",
   "腾讯云",
   "小米 MiMo",
+  "WorkBuddy",
   "其他平台",
 ];
-function manualSnapshot() {
+function manualSnapshot(chosen = manualProviders[0]) {
   const pick = (x) => Object.fromEntries(x.map((v) => [v, v]));
   popup(
     "记录控制台快照",
     `<p class="sub">适合没有公开余额接口或暂未配置凭据的平台。只填写控制台显示的数值，保存后标记为手动记录。</p>
-  <label class="field">平台${select("manualName", pick(manualProviders), manualProviders[0], "快照平台")}</label>
+  <label class="field">平台${select("manualName", pick(manualProviders), chosen, "快照平台")}</label>
   ${input("模型或套餐名称（可选）", "manualPlan", "", "text", 'maxlength="58" placeholder="例如 个人版 · 5 小时"')}
   <div class="pair">${input("可用余额 / 剩余额度", "manualLeft", "", "number", 'step="any"')}
     <label class="field">单位${select("manualUnit", pick(["CNY", "USD", "积分", "次", "Token", "%"]), "CNY", "余额单位")}</label></div>
@@ -964,20 +980,10 @@ function quotaPage() {
   ${select("quotaType", { all: "全部来源", ...Object.fromEntries([...new Set(["Gemini CLI", "Antigravity", "WorkBuddy", ...quotas.items.map((q) => q.source).filter(Boolean)])].map((k) => [k, k])), other: "其他账户" }, quotaType, "筛选额度来源")}
   <input id="quotaSearch" type="search" value="${esc(quotaSearch)}" aria-label="搜索额度" placeholder="搜索模型或额度组"></div></div>
   <small>相同额度池只展示一次。重置时间使用本机时区，已过期的快照需要重新查询。</small></section>
-  <div class="card cnArea"><div class="cardhead"><h2>国内平台查询</h2><div class="controls">${btn("snapshot", icon("plus") + "记录快照", "", "box")}${btn("nav", "接入本机 Agent", "", "link", "source")}</div></div>
- <div class="cnGrid">${quotas.providers
-   .filter((p) => p.id)
-   .map(
-     (
-       p,
-     ) => `<div class="cnService"><div><strong>${esc(p.name)}</strong><small>${esc(p.hint)}</small>${p.state === "查询失败" ? '<small class="pill warn">上次查询失败，保留历史记录</small>' : ""}</div>
- ${btn("cnQuery", p.connected ? "查询" : p.host ? "单次查询" : "配置", (p.host ? "查询" : "配置") + p.name, "box", p.id)}</div>`,
-   )
-   .join("")}</div>
- <small>单次查询仅保存余额或套餐快照。硅基流动、阶跃星辰、TRAE、Qoder 等可选择「记录快照」。</small></div>
+  <section class="card"><div class="spread controls"><div><h2>账号与余额</h2><small>连接账号后可单独查询或批量刷新，支持加密保存和单次查询。</small></div><div class="controls">${btn("snapshot", icon("plus") + "记录快照", "", "box")}${btn("nav", "管理账号 " + icon("right"), "", "primary", "accounts")}</div></div></section>
  <div id="quotaCards" class="grid2">${quotaCards()}</div>
-  <section class="card"><div class="cardhead"><h2>供应商查询</h2>${btn("nav", "设置月度预算", "", "link", "settings")}</div><div id="providerLines">${providerRows()}</div>
-  <p class="sub">Antigravity 需登录官方 agy CLI。Gemini CLI 使用 Code Assist 项目和 OAuth 访问令牌。完成设置后点击「查询账户」。可在接入中心导入官方 JSON，或用状态行采集额度。套餐共享额度无法拆成独立模型余额。</p></section>`
+  <section class="card"><div class="cardhead"><h2>已连接账号</h2>${btn("nav", "设置月度预算", "", "link", "settings")}</div><div id="providerLines">${providerRows()}</div>
+  <p class="sub">账号中心可发起官方登录。你也可以在接入中心导入用量，套餐共享额度按原始窗口展示。</p></section>`
   );
 }
 setInterval(() => {
@@ -992,13 +998,24 @@ setInterval(() => {
   }
 }, 1000);
 function providerRows() {
-  return quotas.providers
-    .filter((p) => !p.id)
-    .map(
-      (p) =>
-        `<div class="item"><div><b>${esc(p.name)}</b><small>${esc(p.variable)}</small></div><span class="pill ${p.connected ? (["查询失败", "待登录"].includes(p.state) ? "warn" : "ok") : ""}">${p.connected ? p.state || "已配置" : "未配置"}</span></div>`,
-    )
-    .join("");
+  return (
+    [
+      ...quotas.accounts.filter(connected),
+      ...quotas.providers.filter(
+        (p) =>
+          !p.id &&
+          p.connected &&
+          !quotas.accounts.some(
+            (q) => q.name === p.name || p.name.startsWith(q.name),
+          ),
+      ),
+    ]
+      .map(
+        (p) =>
+          `<div class="item"><div><b>${esc(p.name)}</b><small>${p.saved ? "本机加密保存" : p.legacy ? "兼容配置" : "本机账号"}</small></div><span class="pill ${["查询失败", "待登录"].includes(p.state) ? "warn" : "ok"}">${esc(p.state || "已接入")}</span></div>`,
+      )
+      .join("") || "<small>还没有绑定可查询的账号。</small>"
+  );
 }
 const desktopGuides = {
   trae: [
@@ -1070,7 +1087,9 @@ function sourcePage() {
       <div class="controls">${btn("nativeGuide", "接入说明", label + " 接入说明", "box", key)}${s?.records ? btn("cnAgent", "查用量", "查" + label + "用量", "primary", label) : ""}</div></article>`;
     })
     .join("");
-  return `<section class="card"><div class="cardhead"><h2>国内 Agent</h2>${btn("nav", "查余额与套餐", "", "link", "quota")}</div>
+  return (
+    discovery() +
+    `<section class="card"><div class="cardhead"><h2>国内 Agent</h2>${btn("nav", "查余额与套餐", "", "link", "quota")}</div>
   <div class="nativeGrid">${desktopCards}</div>
   <div class="cnGrid">${active.map((s) => `<div class="cnService"><div><strong>${esc(names[s.source])}</strong><small>${n(s.files)} 个会话文件 · 全部历史</small></div>${btn("cnAgent", "查用量", "查" + names[s.source] + "用量", "box", names[s.source])}</div>`).join("")}</div>
   <small>同一平台的积分单独统计。工作台只记录可读取的计量信息，未提供的 Token 不参与估价。</small></section>
@@ -1080,7 +1099,8 @@ function sourcePage() {
  <p>使用 Python 或 JavaScript 采集插件，也可通过本机 HTTP 接口上报用量。请求头使用 Bearer 写入令牌。只提交计量信息，勿包含对话正文、密钥或用户身份信息。</p>
  <pre>POST ${location.origin}/v1/events
 ${esc(JSON.stringify({ id: "req-001", agent: "Studio", provider: "My API", project: "Demo", session_id: "session-a", timestamp: new Date().toISOString(), model: "model-v1", usage: { input_tokens: 800, cached_input_tokens: 550, output_tokens: 110 }, cost_usd: 0.0028, latency_ms: 630 }, null, 2))}</pre>
- <p class="sub">可将 Cursor CSV 放在数据目录的 inbox 文件夹。OTLP/HTTP JSON 使用 /v1/traces，额度上报使用 /v1/quota。令牌保存在本机数据目录的 ingest.token，连接信息由 config.json 管理。</p><code>${esc(info.data_dir)}</code></section><section class="card"><h2>供应商接口</h2>${providerRows()}${btn("nav", "查看额度与账单 " + icon("right"), "", "link", "quota")}</section>`;
+ <p class="sub">可将 Cursor CSV 放在数据目录的 inbox 文件夹。OTLP/HTTP JSON 使用 /v1/traces，额度上报使用 /v1/quota。令牌保存在本机数据目录的 ingest.token，连接信息由 config.json 管理。</p><code>${esc(info.data_dir)}</code></section><section class="card"><h2>供应商接口</h2>${providerRows()}${btn("nav", "查看额度与账单 " + icon("right"), "", "link", "quota")}</section>`
+  );
 }
 const input = (label, key, value, type = "number", extra = "") =>
   `<label class="field">${esc(label)}<input type="${type}" id="${key}" value="${esc(value)}" ${extra}></label>`;
@@ -1151,9 +1171,12 @@ function render() {
   stop();
   const v = $("view");
   if (!isReport()) {
-    v.innerHTML = { quota: quotaPage, source: sourcePage, settings }[
-      state.page
-    ]();
+    v.innerHTML = {
+      quota: quotaPage,
+      source: sourcePage,
+      accounts: accountsPage,
+      settings,
+    }[state.page]();
     if (state.page === "settings")
       refreshPrices().catch((e) => toast(e.message));
     return;
@@ -1255,7 +1278,9 @@ async function showDetail() {
   }
 }
 $("pop").addEventListener("close", () => {
-  if ($("cnOnce")) $("cnOnce").value = "";
+  $("pop")
+    .querySelectorAll("[data-private]")
+    .forEach((el) => (el.value = ""));
 });
 $("drawer").addEventListener("close", () => {
   drawerPath = [];
@@ -1604,6 +1629,7 @@ async function act(el) {
         $("pop").close();
         quotaSearch = "";
         quotaType = provider;
+        state.page = "quota";
         await load(true);
         $("quotaCards")?.scrollIntoView({ block: "start" });
         toast("已保存手动快照");
@@ -1614,67 +1640,37 @@ async function act(el) {
       }
       return;
     }
-    case "cnQuery": {
-      const p = quotas.providers.find((x) => x.id === v);
-      const prompt = p.host
-        ? `<p>本次仅向 <b>${esc(p.host)}</b> 查询。凭据不写入账本或本地设置。请使用该平台对应的凭据。</p>
-         <label class="field">本次凭据<input id="cnOnce" type="password" autocomplete="off" spellcheck="false" placeholder="${p.connected ? "留空使用已配置的凭据" : "请输入此产品的专用密钥或令牌"}"></label>`
-        : p.command
-          ? `<p>将下方环境变量设为已配置的官方命令行程序绝对路径，重启工作台后查询。只执行以下只读命令。</p><pre>${esc(p.command)}</pre>`
-          : `<p>请在本机环境变量中配置专用凭据并重启工作台。只读查询使用官方签名，密钥不会写入本机账本。</p>`;
-      popup(
-        p.name,
-        `<p class="sub">${esc(p.hint)}</p>${prompt}<small>常用账户可设置专用环境变量</small><pre>${esc([p.variable, p.extra].filter(Boolean).join("\n"))}</pre>
-       ${p.host || p.connected ? btn("cnSubmit", "查询并保存快照", "", "primary", v) : ""}<p class="sub" id="cnResult" role="status"></p>`,
-      );
-      return;
-    }
-    case "cnSubmit": {
-      const p = quotas.providers.find((x) => x.id === v);
-      const key = $("cnOnce")?.value.trim();
-      if (!key && !p.connected) {
-        $("cnResult").textContent = "需要对应平台的查询凭据。";
-        return;
-      }
-      el.disabled = true;
-      $("cnResult").textContent = "正在查询…";
-      if ($("cnOnce")) $("cnOnce").value = "";
-      try {
-        const response = await api("scan", {
-          provider: v,
-          ...(key ? { temporary_key: key } : {}),
-        });
-        if (response.errors.length) {
-          if (el.isConnected)
-            $("cnResult").textContent = response.errors.join(" / ");
-          return;
-        }
-        if (!el.isConnected || !$("pop").open) return;
-        $("pop").close();
-        quotaSearch = "";
-        quotaType = p.name;
-        await load(true);
-        $("quotaCards")?.scrollIntoView({ block: "start" });
-        toast("已更新 " + p.name);
-      } catch (err) {
-        if (el.isConnected) $("cnResult").textContent = err.message;
-      } finally {
-        el.disabled = false;
-      }
-      return;
-    }
+    case "accountGroup":
+    case "accountOpen":
+    case "showBalance":
+    case "startLogin":
+    case "codexScan":
+    case "checkAccount":
+    case "saveAccount":
+    case "onceAccount":
+    case "forgetAsk":
+    case "forgetAccount":
+    case "detect":
+    case "clientCopy":
+    case "installClient":
+    case "undoClient":
+      return connectAction(el, a, v);
     case "refresh": {
       el.disabled = true;
       el.querySelector("svg")?.classList.add("spin");
       try {
-        const res = await api("scan", { external: state.page === "quota" });
+        const res = await api("scan", {
+          external: ["quota", "accounts"].includes(state.page),
+        });
         await load(true);
         toast(
           res.busy
             ? "正在同步，请稍候"
             : res.errors.length
               ? "部分来源未更新"
-              : "已刷新本地数据",
+              : ["quota", "accounts"].includes(state.page)
+                ? "查询已完成"
+                : "已刷新本地数据",
         );
       } finally {
         el.disabled = false;
@@ -1900,6 +1896,11 @@ document.addEventListener("keydown", (e) => {
     act(e.target).catch((e) => toast(e.message));
 });
 document.addEventListener("input", (e) => {
+  if (e.target.id === "accountSearch") {
+    accountSearch = e.target.value;
+    $("accountCards").innerHTML = accountCards();
+    return;
+  }
   if (e.target.id === "quotaSearch") {
     quotaSearch = e.target.value;
     $("quotaCards").innerHTML = quotaCards();
@@ -1925,6 +1926,11 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", async (e) => {
+  if (e.target.id === "authMode") {
+    $("tokenField").hidden = e.target.value === "gcloud";
+    $("acctKey").value = "";
+    return;
+  }
   const id = e.target.id,
     v = e.target.value;
   try {

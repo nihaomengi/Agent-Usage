@@ -1428,3 +1428,166 @@ body:has(dialog[open]) {
     transform: none;
   }
 }
+
+/* 账号摘要与接入列表延续工作台的配色，窄屏时操作移到独立一行。 */
+.accountHeader > small,
+.accountActions,
+.accountDomain,
+#accountForm > small {
+  margin-top: 14px;
+}
+.accountGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 322px), 1fr));
+  gap: 16px;
+}
+.accountGrid .accountBox {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+}
+.providerName,
+.clientRow,
+.consoleLink,
+.accountNumber {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.providerName h2,
+.clientInfo,
+.accountDomain,
+.accountBox p,
+.clientInfo code {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.accountBadge {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  font-size: 15px;
+  font-weight: 650;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--brand) 12%, var(--card));
+  color: color-mix(in srgb, var(--brand) 75%, var(--text));
+}
+.accountBox p.sub {
+  margin: 0;
+}
+.accountBox > .controls {
+  margin-top: auto;
+}
+.accountBox .statusText {
+  margin-top: 3px;
+}
+.accountNumber {
+  padding: 0;
+  font-size: 23px;
+  letter-spacing: -0.65px;
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.accountNumber svg {
+  color: var(--quiet);
+}
+.accountBox .accountNumber + small {
+  margin-top: -9px;
+}
+.consoleLink {
+  display: inline-flex;
+  color: var(--blue);
+  font-weight: 550;
+  text-decoration: none;
+  gap: 1px;
+  padding: 6px 0;
+}
+.consoleLink:hover,
+.clientInfo summary:hover {
+  text-decoration: underline;
+}
+#accountForm .field input {
+  width: 100%;
+}
+#accountForm .field {
+  margin: 13px 0;
+}
+#accountMessage:not(:empty) {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--text);
+}
+button.danger {
+  color: #e24940;
+}
+.accountDomain {
+  padding: 11px;
+  background: var(--tint);
+  border-radius: 11px;
+  font-size: 13px;
+}
+.localList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 405px), 1fr));
+  column-gap: 30px;
+}
+.clientRow {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+}
+.clientInfo {
+  flex: 1;
+}
+.clientInfo summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.clientInfo code {
+  display: block;
+  margin-top: 6px;
+  word-break: break-all;
+  white-space: normal;
+}
+.accountHeader .seg {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.accountHeader input {
+  flex: 1;
+  max-width: 280px;
+  min-width: min(100%, 170px);
+}
+@media (max-width: 620px) {
+  .accountHeader .seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    width: 100%;
+  }
+  .accountHeader input {
+    max-width: none;
+    width: 100%;
+  }
+  .accountGrid {
+    gap: 12px;
+  }
+  .clientRow {
+    gap: 9px;
+  }
+  .clientRow .accountBadge {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .clientRow .controls {
+    max-width: 40%;
+  }
+}

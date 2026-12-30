@@ -1,4 +1,4 @@
-"""只查询显式配置的账户。凭据来自进程环境，远程请求不携带任何本地会话信息。"""
+"""只查询显式配置的账户。凭据来自本机保险库或兼容的进程环境，远程请求不携带任何本地会话信息。"""
 
 import datetime as dt
 import json
@@ -26,6 +26,11 @@ MANDATORY = {
         "https://api.deepseek.com/user/balance",
         "AGENT_USAGE_DEEPSEEK_KEY",
     ),
+    "anthropic": (
+        "Claude 组织费用",
+        "https://api.anthropic.com/v1/organizations/cost_report",
+        "AGENT_USAGE_ANTHROPIC_ADMIN_KEY",
+    ),
     "openai": (
         "OpenAI 组织费用",
         "https://api.openai.com/v1/organization/costs",
@@ -34,7 +39,7 @@ MANDATORY = {
 }
 
 
-def snapshot(db, q):
+def snapshot(db, q, *, owner=None):
     """以时间戳保护最新快照，过期窗口不能推断为已恢复全额。"""
     name = field(q["name"])
     if not name or q["kind"] not in ("window", "balance", "cost", "budget"):
@@ -66,11 +71,18 @@ def snapshot(db, q):
         body["reset"] = timestamp(q["reset"])
     if q.get("note"):
         body["note"] = field(q["note"], 240)
+    # owner 只由内部查询设置。导入和插件上报不能伪造绑定状态，也不能覆盖受管快照。
+    key = "google:" + field(q["identity"], 40) if q.get("identity") else name
+    if owner:
+        body["owner"] = owner
+        key = "account:" + owner + ":" + key
+    elif key.startswith("account:"):
+        raise ValueError("该名称只供账户中心使用")
     db.execute(
         """insert into snapshots values(?,?) on conflict(name) do update set payload=excluded.payload
       where json_extract(snapshots.payload,'$.at')<=json_extract(excluded.payload,'$.at')""",
         (
-            "google:" + field(q["identity"], 40) if q.get("identity") else name,
+            key,
             json.dumps(body, ensure_ascii=False),
         ),
     )
@@ -152,15 +164,28 @@ def query(kind, name, key, custom=None, fetch=get):
     params = dict(at=now, name=name, kind="balance", unit="USD", note="供应商查询")
     headers = {"Authorization": "Bearer " + key}
     url = custom["url"] if custom else MANDATORY[kind][1]
-    if kind == "openai":
+    if kind in ("openai", "anthropic"):
         first = instant.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         args = {"start_time": int(first.timestamp()), "end_time": now, "limit": 31}
+        if kind == "anthropic":
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+            args = {
+                "starting_at": first.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "ending_at": instant.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "limit": 31,
+            }
         amount = Decimal(0)
         for i in range(100):
             data = fetch(url + "?" + urllib.parse.urlencode(args), headers)
             for bucket in data["data"]:
                 for result in bucket["results"]:
                     v = result["amount"]
+                    # Claude 报告的十进制金额以美分计，OpenAI 的 value 以美元计。
+                    if kind == "anthropic":
+                        if result["currency"].lower() != "usd":
+                            raise ValueError("货币格式未知")
+                        amount += Decimal(str(v)) / 100
+                        continue
                     if v["currency"].lower() != "usd":
                         raise ValueError("货币格式未知")
                     amount += Decimal(str(v["value"]))
@@ -216,9 +241,11 @@ def query(kind, name, key, custom=None, fetch=get):
 def connections():
     entries = [(k, v[0], v[2], None) for k, v in MANDATORY.items()]
     for extra in config().get("providers", []):
-        entries.append(("custom", field(extra["name"]), field(extra["key_env"]), extra))
+        entries.append(
+            ("custom", field(extra["name"]), field(extra.get("key_env", "")), extra)
+        )
     for k, name, var, conf in entries:
-        if not re.fullmatch(r"AGENT_USAGE_[A-Z][A-Z0-9_]*", var):
+        if (not conf or var) and not re.fullmatch(r"AGENT_USAGE_[A-Z][A-Z0-9_]*", var):
             raise ValueError("环境变量名需以 AGENT_USAGE_ 开头")
         yield k, name, var, conf
 
@@ -239,9 +266,17 @@ def refresh(db, only=None, temporary=None):
             or any(c.isspace() for c in temporary)
         ):
             raise ValueError("请检查本次查询的密钥格式")
+    from . import accounts
+
     errors = [] if only else refresh_google(db)
+    if not only and accounts.saved(db, "gemini"):
+        errors.extend(accounts.refresh_saved(db, "gemini"))
     for k, name, var, conf in connections():
         if only and k != only:
+            continue
+        account_id = accounts.gateway_id(conf) if conf else k
+        if temporary is None and accounts.saved(db, account_id):
+            errors.extend(accounts.refresh_saved(db, account_id))
             continue
         key = temporary if temporary is not None else os.getenv(var)
         if not key or (k == "baidu" and not os.getenv("AGENT_USAGE_BAIDU_SK")):
@@ -276,6 +311,7 @@ def refresh(db, only=None, temporary=None):
 
 def balances(db):
     from .google_usage import providers as google_providers
+    from . import accounts
 
     result = [
         json.loads(row[0])
@@ -318,12 +354,17 @@ def balances(db):
     states = {r["k"]: r["status"] for r in db.execute("select * from source_status")}
     return {
         "items": result,
+        "accounts": accounts.profiles(db),
+        "canSave": os.name == "nt",
         "providers": google_providers(db)
         + [
             {
                 "name": n,
                 "variable": var,
-                "connected": bool(os.getenv(var))
+                "connected": accounts.saved(
+                    db, accounts.gateway_id(conf) if conf else k
+                )
+                or bool(os.getenv(var))
                 and (k != "baidu" or bool(os.getenv("AGENT_USAGE_BAIDU_SK"))),
                 **(
                     {
@@ -338,6 +379,6 @@ def balances(db):
                     else {}
                 ),
             }
-            for k, n, var, _ in connections()
+            for k, n, var, conf in connections()
         ],
     }

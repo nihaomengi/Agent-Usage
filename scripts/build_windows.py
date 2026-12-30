@@ -59,7 +59,26 @@ for name in ("README.md", "config.example.json"):
         shutil.copyfile(root / name, dest / name)
 shutil.copytree(root / "licenses", dest / "licenses")
 # 百度官方 SDK 的 wheel 没有包含其许可证，仓库保留上游许可；依赖许可随实际安装版本打包。
-for package in ("future", "six", "pycryptodome", "crc32c"):
+for package in (
+    "future",
+    "six",
+    "pycryptodome",
+    "crc32c",
+    "aliyun-python-sdk-core",
+    "tencentcloud-sdk-python-common",
+    "volcengine",
+    "pytz",
+    "PyYAML",
+    "requests",
+    "urllib3",
+    "certifi",
+    "idna",
+    "charset-normalizer",
+    "jmespath",
+    "cryptography",
+    "cffi",
+    "pycparser",
+):
     dist = metadata.distribution(package)
     for rel in dist.files or ():
         if ".dist-info" in str(rel) and rel.name.startswith("LICENSE"):

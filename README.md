@@ -7,7 +7,7 @@
 1. 把整个 Windows 压缩包解压到可写目录，保留 `_internal`。双击 `Start.cmd`，在 [本机工作台](http://127.0.0.1:43821/) 使用。保留启动窗口，退出时在该窗口按 `Ctrl+C`。关闭网页不会关掉采集服务。
 2. 打开「接入中心」确认本机数据源，首次扫描较大目录可能需要几分钟。导入历史记录可以使用 JSON 或 JSONL，工作台每次接受不超过 4 MB、5000 条，较大的文件请使用命令行。
 3. 在「偏好设置」选择人民币或美元，检查汇率与模型单价。初始汇率是手工参考值 6.8，未联网更新。月度预算是可选的本机提示，默认关闭。
-4. 要在其他客户端查询，双击 `Setup-Plugins.cmd`，打开生成的 `data/clients`，按照 [插件接入说明](#插件接入) 合并配置。客户端原配置和其他正在使用的程序都会保留。
+4. 打开「账号中心」连接平台，再到「接入中心」给已识别的客户端一键接入插件。也可用 Setup-Plugins.cmd 生成独立配置。
 
 ### 查看和分析
 
@@ -18,11 +18,36 @@
 - **动态排行** 按小时、天或月累计播放前十名，支持暂停、重播、拖动和 0.5 至 4 倍变速。右上角下载当前明细、透视表或逐帧排名 CSV。表格搜索只影响当前列表和它的导出。
 - **额度与账单** 显示数据来源、采样时间和已知的重置时间。超过重置时间的旧快照会标记过期。本机自然月预算和供应商账户独立于图表日期。
 
-## v1.3 国内模型、额度与 Agent
+## v1.4 账号中心与一键接入
+
+在「账号中心」搜索平台或域名，按模型订阅、云账户、官网查询分类查看。在「额度与账单」中可看余量、单位、重置倒计时、明细及采样时间。点击账号卡片上的数值会跳到对应来源。单独点「查询」只更新该平台，「查询账户」会刷新已配置的来源，同时尝试本机可用的官方 Google CLI。不会启动付费对话。
+
+| 入口 | 登录和查询方式 |
+| --- | --- |
+| Codex | 检测到受支持的官方 CLI 后可发起登录。使用一次客户端再扫描日志获取窗口。历史日志可能跨账号，界面显示的是日志快照，无法从组织支出推算订阅余额 |
+| Antigravity | 在[官方 agy](https://antigravity.google/docs/cli/reference/)中授权，登录完成后自动查询共享额度。官方 CLI 不可用时仍可导入快照 |
+| Gemini CLI | 填写 Code Assist 项目 ID。检测到 [gcloud](https://docs.cloud.google.com/sdk/gcloud/reference/auth/login) 时可登录并使用当前账号，程序保存项目和方式，每次查询临时取得访问令牌。也可输入短期 OAuth 令牌，到期后重新授权 |
+| DeepSeek、月之暗面、Kimi Code、智谱、MiniMax、小米 MiMo、OpenRouter | 在对应官网登录，按提示提供有读取权限的产品密钥或访问令牌。订阅令牌和 API Key 不能混用 |
+| 腾讯云、TokenHub、阿里云、火山引擎、百度智能云 | 输入只具备所需查询权限的访问密钥对，通过随包官方 SDK 签名。TokenHub 可选个人版和混元个人版。云账户共享余额与个人订阅分开 |
+| OpenAI、[Claude](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) | 使用组织 Admin Key 查询本月 API 支出，按 UTC 自然月统计。仅支持提供相应报表的组织账号 |
+| 硅基流动、阶跃星辰、TRAE、Qoder、WorkBuddy、百炼 Token Plan、火山方舟套餐 | 直接打开官网，按控制台信息记录快照。Qoder CLI 可在客户端执行 [/usage](https://docs.qoder.cn/cli/usage)。可读取的本机日志和积分继续独立采集 |
+
+「验证并连接」先查询，成功后在本机保存。每个平台同时管理一个绑定，验证新账号失败会保留旧绑定和快照。「仅查询一次」只保存结果。「解除绑定」删除当前账本中该绑定及其受管快照，不会注销官方账号、吊销密钥或删除手工记录。原有兼容配置仍然有效。授权期间请在官方页面完成登录和验证，切换 CLI 登录会改变那个客户端的当前账号。
+
+### 本机识别与恢复
+
+「接入中心 → 本机 Agent」检查 Windows 卸载注册信息、标准安装位置、可执行文件名、部分编辑器扩展目录和已有计量来源。找到日志或遗留配置不代表仍然安装了程序。自定义安装、便携版和非标准配置路径可能需要使用原有导入入口。
+
+- 点击「一键接入」只为选中的客户端合并本机 MCP 项，自动备份配置。支持 Codex、WorkBuddy、CodeBuddy、DeepSeek Harness 桌面 profile、Antigravity、Gemini CLI、Qwen Code、Kimi、iFlow、Qoder 不同发行版、TRAE、Claude Code、Cursor、VS Code、OpenCode 和 OpenClaw 的可识别配置。桌面和 CLI 可能使用不同配置文件，接入前可展开「配置位置」核对。重载客户端后，授权使用所需工具。
+- 「撤销接入」只恢复此次接入后未再变动的文件。已有同名服务、含注释的 JSON 或无法安全解析的配置将跳过自动改写。客户端另有设置或支持范围不确定时，使用「复制配置」并在对应客户端确认。CC Switch 使用[客户端自己的导入确认](https://github.com/farion1231/cc-switch/blob/main/docs/guides/deeplink-site-integration-guide-en.md)，目标为 Codex。Cherry Studio 等使用客户端自带的导入功能。
+- 自动采集与插件查询分开。客户端侧看到配置不代表已加载，可在客户端询问「用 agent_usage_summary 查看本周用量」。移动程序或数据目录前建议先撤销接入。
+- Windows 使用[当前用户 DPAPI](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 保护已保存的凭据和可撤销的配置备份，密文随本机账本保存。快照数值、路径、用量等普通数据不加密。仅在可信的个人电脑上运行，同一系统用户下的其他程序仍可能访问数据。不要分享账本或其备份。其他系统支持单次查询及手工合并配置。
+
+## 国内模型、额度与 Agent
 
 ### 查余额和套餐
 
-打开「额度与账单 → 国内平台查询」，选择一家平台。支持单次查询的平台会先显示官方目标域名，确认后使用对应产品的密钥或令牌查询。单次凭据只在本次请求中使用，程序不会将其保存到账本、搜索历史、前端存储或配置文件中。常用账户可设置下表中专用的环境变量，重启后点「查询账户」。同一产品切换账号时使用不同的 `AGENT_USAGE_HOME` 以隔离快照。接口失败会保留旧记录，超过窗口重置时间时当前值未知。
+优先使用「账号中心」，无需设置环境变量。下表的变量仅为旧版命令行和已有自动化保留。接口失败会保留旧记录，窗口过期后当前值未知。
 
 | 平台 | 变量 | 可查信息 |
 | --- | --- | --- |
@@ -38,9 +63,9 @@
 | [腾讯云账户](https://intl.cloud.tencent.com/zh/document/product/555/50284) | `AGENT_USAGE_TENCENT_CLI` | 国内站 `tccli` 绝对路径。查询可用余额，分转为元，单独保留 TokenHub 套餐 |
 | [百度智能云账户](https://cloud.baidu.com/doc/Finance/s/Skhtyytwu) | `AGENT_USAGE_BAIDU_AK` 及 `AGENT_USAGE_BAIDU_SK` | 百度 SDK 对财务中心现金余额查询签名。请使用有最小查询权限的专用凭据 |
 
-云账户余额可能覆盖其他云资源。它与模型预付包、个人订阅、团队积分独立。阿里云、火山引擎和腾讯云使用已配置的官方命令行工具，Windows 请指定 .exe 文件。仅在本机设置变量，不要把访问密钥写进插件、日志、配置文件或聊天记录。未配置时显示配置说明。查询遇到权限或网络错误会保留历史快照。
+云账户余额可能覆盖其他云资源。它与模型预付包、个人订阅、团队积分独立。兼容旧版的环境变量接入需要预先配置对应 CLI，Windows 请指定 .exe 文件。账号中心的直接查询内置签名支持。不要把访问密钥写进插件、日志、配置文件或聊天记录。未配置时显示配置说明。查询遇到权限或网络错误会保留历史快照。
 
-命令行执行 `agent-usage.exe quota --provider deepseek` 只更新这一家。可选 `deepseek`、`moonshot`、`kimi_code`、`glm`、`minimax`、`mimo`、`tokenhub`、`aliyun`、`volcengine`、`tencent`、`baidu`。Kimi Code、GLM 和 MiniMax 的套餐查询接口可能随客户端或套餐变化。若上游只开放控制台，请使用本机快照和账单导入。硅基流动已[停用旧接口](https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation)。硅基流动、阶跃星辰、TRAE、Qoder 等可在「额度与账单 → 国内平台查询 → 记录快照」填写控制台显示的余量、单位和重置时间。手动数据有独立来源标签和采样时刻，需按需更新。
+命令行执行 `agent-usage.exe quota --provider deepseek` 只更新这一家。可选 `deepseek`、`moonshot`、`kimi_code`、`glm`、`minimax`、`mimo`、`tokenhub`、`aliyun`、`volcengine`、`tencent`、`baidu`。Kimi Code、GLM 和 MiniMax 的套餐查询接口可能随客户端或套餐变化。若上游只开放控制台，请使用本机快照和账单导入。硅基流动已[停用旧接口](https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation)。硅基流动、阶跃星辰、TRAE、Qoder 等可在「额度与账单 → 记录快照」填写控制台显示的余量、单位和重置时间。手动数据有独立来源标签和采样时刻，需按需更新。
 
 除 DeepSeek 采用通用余额格式外，上表套餐与云账户查询响应也支持手工导入。将供应商原始查询结果放入 `payload`，填写真实采样时刻 `at`，不要包含密钥或请求正文。以下为演示数据。
 
@@ -98,12 +123,12 @@ example-session,example-request,2026-12-01T08:00:00+08:00,example-model,1000,800
 ### Gemini
 
 - Gemini CLI 自动读取 `~/.gemini/tmp/*/chats` 的旧 JSON 和逐行 JSONL。消息重写会按消息 ID 去重。没有本地会话的电脑可在「接入中心」导入带时间戳的 API 记录，或使用下方的采集命令。支持 `usageMetadata`、`usage_metadata` 和 CLI 的 `stats.models`。缓存读属于输入，工具提示计入输入，思考计入输出。
-- 「额度与账单 → 查询账户」使用 [Gemini CLI 的 Code Assist 接口](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts)。给 Agent Usage 进程设置 `AGENT_USAGE_GEMINI_PROJECT` 和短期 `AGENT_USAGE_GEMINI_ACCESS_TOKEN`，过期后由使用者更新。项目必须具备对应权限。也可导入带 `buckets` 的接口结果。界面分别展示模型、数量或百分比、采样时间、重置时间，缺少的字段保持未知。这个接口属于 CLI 内部协议，可能随版本变化。
+- 「额度与账单 → 查询账户」使用 [Gemini CLI 的 Code Assist 接口](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts)。通过账号中心连接。旧版配置仍支持 `AGENT_USAGE_GEMINI_PROJECT` 和短期 `AGENT_USAGE_GEMINI_ACCESS_TOKEN`，过期后由使用者更新。项目必须具备对应权限。也可导入带 `buckets` 的接口结果。界面分别展示模型、数量或百分比、采样时间、重置时间，缺少的字段保持未知。这个接口属于 CLI 内部协议，可能随版本变化。
 - [Gemini API](https://ai.google.dev/gemini-api/docs/rate-limits) 的 API Key 可用于自己的应用调用模型。Agent Usage 只需要调用返回的计量字段。这里的用量估价与 Code Assist 订阅、AI Studio 的项目限额属于不同口径，不能用一个接口推算另一个账户的余额。
 
 ### Antigravity
 
-1. 安装 [Google 官方 CLI](https://antigravity.google/docs/cli/) 并运行 `agy login`。若安装在非标准位置，在本机 `data/config.json` 添加键 `agy_path` 指向 agy 的绝对路径，或通过 `AGENT_USAGE_AGY` 指定。可用 `google_account_alias` 为后续主动查询和状态行快照设置不含个人信息的别名。
+1. 安装 [Google 官方 CLI](https://antigravity.google/docs/cli/) 后在账号中心点击「打开官方登录」。若安装在非标准位置，在本机 `data/config.json` 添加键 `agy_path` 指向 agy 的绝对路径，或通过 `AGENT_USAGE_AGY` 指定。可用 `google_account_alias` 为后续主动查询和状态行快照设置不含个人信息的别名。
 2. 「查询账户」仅调用 [agy usage --json](https://antigravity.google/docs/cli/commands/usage/)，不发起付费模型对话。也可以导入该命令的 JSON。支持按模型组查看 5 小时、周或接口给出的其他窗口，显示剩余百分比、次数、重置时间和倒计时。一个共享池展示一次。部分套餐、API Key 登录方式不提供账户配额。查询失败时保留旧快照并标记状态。过期后需重新查询。
 3. 合并 `antigravity-settings.json` 中的 `statusLine` 到 `~/.gemini/antigravity-cli/settings.json`，已有自定义状态行时请先保留原命令。它按[官方状态行协议](https://antigravity.google/docs/cli/statusline/)读取会话累计输入和输出，只写入增量，归到采样时模型。中途接入时此前用量集中到首个快照，缺少的缓存、推理拆分无法复原。逐条详情中可核对官方累计会话估价，含子任务，独立展示以防重复计费。
 4. 桌面端及 CLI 会话索引只显示会话和步骤数。提供 usage 的 transcript 或 `usage/*.json[l]` 文件才可记入账本。对于没有明文计量的会话，请用状态行、SDK 或最终结果。CLI [流式 JSON](https://antigravity.google/docs/cli/headless/) 只取最后的 result。混用状态行与最终结果或 Gemini 汇总与本机原始日志时，同一会话选择覆盖 Token 更多的来源，相同时优先明细。不同导出可能各缺部分轮次，宜固定一种主采集方式。
@@ -174,15 +199,16 @@ agent-usage.exe prices --force
 
 ## 额度与第三方接入
 
-工作台的「查询账户」与 `agent-usage.exe quota` 调用已发现或指定的 Google CLI，并查询已有专用环境变量的供应商。请通过操作系统的私密环境配置设置并重启程序。不要把真实值放进仓库、报表、截图或插件清单。余额、组织累计费用、订阅可用百分比是独立指标，不能相加。
+工作台的「查询账户」与 `agent-usage.exe quota` 优先使用已绑定账号，并兼容以下可选变量。不要把真实值放进仓库、报表、截图或插件清单。余额、组织累计费用、订阅可用百分比是独立指标，不能相加。
 
 | 官方接口 | 专用环境变量 | 返回内容 |
 | --- | --- | --- |
 | [DeepSeek 用户余额](https://api-docs.deepseek.com/api/get-user-balance/) | `AGENT_USAGE_DEEPSEEK_KEY` | 分币种可用余额、充值及赠送余额 |
 | [OpenRouter Credits](https://openrouter.ai/docs/api/api-reference/credits/get-credits) | `AGENT_USAGE_OPENROUTER_KEY` | 使用有查询权限的管理密钥，显示累计充值、消耗及差额 |
 | [OpenAI Organization Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) | `AGENT_USAGE_OPENAI_ADMIN_KEY` | Admin API Key 查询 UTC 自然月内的组织费用，不能据此计算 ChatGPT 个人订阅余额 |
+| [Claude 组织费用](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) | `AGENT_USAGE_ANTHROPIC_ADMIN_KEY` | 本月支出，接口美分值折算为美元 |
 
-其他平台可以复制 `config.example.json` 中的 providers 到本机数据目录的 `config.json`。仅使用自己信任的 HTTPS 地址，`key_env` 必须是以 `AGENT_USAGE_` 开头的**专用**变量名。`header` 可选 Authorization、x-api-key 或 api-key，`prefix` 可设空，`remaining/used/limit/reset` 为 JSON 点路径，可包含数组下标。请避免把同一密钥配置给不同站点。冷启动或刷新本地统计不会触发供应商请求。网络失败保留旧数据和采样时间。
+其他平台可以复制 `config.example.json` 中的 providers 到本机数据目录的 `config.json`。仅使用自己信任的 HTTPS 地址，在账号中心输入该站专用凭据即可。配置变更后需要重新连接，原来保存的密钥不会随地址迁移。可选的 `key_env` 必须是以 `AGENT_USAGE_` 开头的**专用**变量名。`header` 可选 Authorization、x-api-key 或 api-key，`prefix` 可设空，`remaining/used/limit/reset` 为 JSON 点路径，可包含数组下标。请避免把同一密钥配置给不同站点。冷启动或刷新本地统计不会触发供应商请求。网络失败保留旧数据和采样时间。
 
 ### 本机配置
 

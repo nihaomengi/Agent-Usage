@@ -2,3 +2,9 @@
 zstandard==0.24.0
 # 仅在主动查询百度云现金余额时加载其官方鉴权模块。
 bce-python-sdk==0.9.88
+# 账户中心只使用官方 SDK 的请求签名模块，不访问 CLI 凭据文件。
+aliyun-python-sdk-core==2.16.1
+tencentcloud-sdk-python-common==3.1.236
+volcengine==1.0.233
+# 解析并校验 Harness 插件补丁，禁止执行任意 YAML 标签。
+PyYAML==6.0.5

@@ -212,7 +212,9 @@ def refresh(db):
         jobs.append(("Antigravity", lambda: agy_quota(exe)))
     project = os.getenv("AGENT_USAGE_GEMINI_PROJECT")
     token = os.getenv("AGENT_USAGE_GEMINI_ACCESS_TOKEN")
-    if token and project:
+    from .accounts import saved
+
+    if token and project and not saved(db, "gemini"):
         jobs.append(("Gemini CLI", lambda: gemini_quota(project, token)))
     issues = []
     for name, job in jobs:
@@ -235,7 +237,7 @@ def refresh(db):
                 + state
                 + "。"
                 + (
-                    "请先运行 agy login。"
+                    "请在账号中心登录。"
                     if state == "待登录"
                     else "请检查权限和套餐支持。"
                 )

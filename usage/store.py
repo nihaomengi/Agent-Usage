@@ -28,6 +28,7 @@ create table if not exists snapshots(name text primary key, payload text);
 create table if not exists ag_totals(sid text primary key,inp integer,out integer);
 create table if not exists ag_estimate(sid text primary key,at integer,usd real,sub real);
 create index if not exists by_session on calls(agent,sid,quality);
+create table if not exists protected_data(k text primary key, sealed blob not null);
 create table if not exists source_status(k text primary key,at integer,status text);
 """
 BUILTIN = {"fx": 6.8, "budget": 0, "prices": {}}

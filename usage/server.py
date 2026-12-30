@@ -28,12 +28,13 @@ from .store import (
 from .report import report, details
 from .scan import scan
 from .quotas import balances, refresh, snapshot
-from . import prices
+from . import prices, accounts, local_agents, logins
 
 PORT = 43821
 HOST = "127.0.0.1"
 STATIC = {
     "/": ("index.html", "text/html"),
+    "/connect.js": ("connect.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/app.css": ("app.css", "text/css"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
@@ -185,6 +186,9 @@ class Service(http.server.ThreadingHTTPServer):
         super().__init__((HOST, port), Handler)
         self.origin = f"http://{HOST}:{self.server_port}"
         self.guard = threading.Lock()
+        self.clients_lock = threading.Lock()
+        self.logins = logins.Logins()
+        self.nonce = secrets.token_urlsafe(32)
         self.status = {"busy": False, "at": 0, "sources": [], "errors": []}
         with contextlib.closing(database()):
             self.key = token()
@@ -291,6 +295,54 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     do_POST = do_GET
 
+    def management(self, path, body):
+        """管理操作仅向同源页面开放，不能通过 MCP、上报令牌或外部链接发起。"""
+        if self.headers.get(
+            "Origin"
+        ) != self.server.origin or not secrets.compare_digest(
+            self.headers.get("X-Usage-Session", ""), self.server.nonce
+        ):
+            return self.send({"error": "页面已过期，请重新载入。"}, 403)
+        if not isinstance(body, dict) or set(body) - {"id", "action", "fields"}:
+            return self.send({"error": "操作参数无效"}, 400)
+        k, action = body.get("id"), body.get("action")
+        lock = self.server.clients_lock if path == "/api/client" else self.server.guard
+        if not lock.acquire(blocking=False):
+            return self.send({"error": "正在同步，请稍后再试。"}, 409)
+        try:
+            with contextlib.closing(database()) as db:
+                if path == "/api/client":
+                    result = local_agents.change(
+                        db, k, action, self.server.status["sources"], plugin_config()
+                    )
+                elif action == "login":
+                    self.server.logins.start(k)
+                    result = {"ok": True}
+                else:
+                    result = accounts.action(db, body)
+                    if result.get("ok"):
+                        # 批量查询中某个账户失败后，单独重试成功即移除它的过期提示。
+                        name = next(
+                            (r["name"] for r in accounts.profiles(db) if r["id"] == k),
+                            None,
+                        )
+                        if name:
+                            self.server.status = {
+                                **self.server.status,
+                                "errors": [
+                                    s
+                                    for s in self.server.status["errors"]
+                                    if not s.startswith(name + " · ")
+                                ],
+                            }
+            return self.send(result, 400 if "error" in result else 200)
+        except Exception:
+            return self.send(
+                {"error": "操作未完成，请刷新检测并核对客户端、权限和配置格式。"}, 400
+            )
+        finally:
+            lock.release()
+
     def handle_request(self):
         self.connection.settimeout(12)
         method = self.command
@@ -325,6 +377,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 or self.headers.get_content_type() != "application/json"
             ):
                 raise ValueError("请使用 4 MB 以内的 JSON")
+            if path in ("/api/account", "/api/client"):
+                if size > 24000 or url.query:
+                    return self.send({"error": "请使用受支持的请求格式"}, 400)
+                try:
+                    body = json.loads(self.rfile.read(size))
+                except ValueError:
+                    return self.send({"error": "管理请求格式无效"}, 400)
+                return self.management(path, body)
             body = json.loads(self.rfile.read(size))
             if path == "/api/desktop-import":
                 from .cn_desktop import import_text
@@ -344,10 +404,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(self.server.update(bool(body.get("external"))))
         with contextlib.closing(database()) as db:
             if method == "GET":
+                if path == "/api/clients":
+                    snippets = plugin_config()
+                    return self.send(
+                        {
+                            "clients": local_agents.describe(
+                                db, self.server.status["sources"], snippets
+                            ),
+                            "cc": local_agents.cc_url(snippets),
+                        }
+                    )
+                if path == "/api/logins":
+                    return self.send(self.server.logins.state())
                 if path == "/api/status":
                     return self.send(
                         {
                             **self.server.status,
+                            "nonce": self.server.nonce,
+                            "logins": self.server.logins.state(),
                             "version": VERSION,
                             "prefs": preferences(db),
                             "catalog": catalog(),
