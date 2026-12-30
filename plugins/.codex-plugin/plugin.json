@@ -1,6 +1,6 @@
 {
   "name": "agent-usage",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Query Agent Usage on this computer, including sessions and quota snapshots.",
   "mcpServers": "./.mcp.json"
 }

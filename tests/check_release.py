@@ -40,6 +40,10 @@ def check(exe, root):
             "codebuddy": False,
             "kimi": False,
             "kimi_code": False,
+            "qoder": str(root / "test-qoder"),
+            "trae": False,
+            "cherry": False,
+            "iflow": False,
         }
     }
     (root / "config.json").write_text(json.dumps(config), "utf-8")
@@ -79,7 +83,33 @@ def check(exe, root):
             timeout=45,
         ).stdout
 
-    assert json.loads(cmd("scan"))[0]["added"] == 1
+    # 只提供积分的第一方 Qoder 调用不能让发布包在扫描时遗漏会话。
+    sample = root / "test-qoder"
+    sample.mkdir()
+    (sample / "usage.jsonl").write_text(
+        json.dumps(
+            {
+                "type": "assistant",
+                "sessionId": "fixture-13",
+                "message": {
+                    "id": "qd1",
+                    "model": "qfmodel",
+                    "usage": {"input_tokens": 0, "output_tokens": 0, "credits": 0.4521},
+                },
+                "timestamp": "2026-03-15T12:00:00",
+            }
+        ),
+        "utf-8",
+    )
+    checks = json.loads(cmd("scan"))
+    assert checks[0]["added"] == 1
+    assert next(s for s in checks if s["source"] == "qoder")["unmetered"] == 1
+    assert (
+        json.loads(cmd("report", "--from", "2026-03-15", "--to", "2026-03-15"))[
+            "summary"
+        ]["qoder_credits"]
+        == 0.4521
+    )
     cmd("bundle")
     plug = json.loads((root / "clients/agent-usage/.mcp.json").read_text("utf-8"))[
         "mcpServers"
@@ -87,7 +117,16 @@ def check(exe, root):
     assert Path(plug["command"]).resolve() == exe and plug["args"] == ["mcp"]
     dsh = (root / "clients/deepseek-harness-mcp.yml").read_text("utf-8")
     assert "@deepseek-ai/dsh-mcp-client" in dsh and "serverName: agent-usage" in dsh
-    for client in ("workbuddy-mcp", "qwen-settings", "kimi-mcp", "codebuddy-mcp"):
+    for client in (
+        "workbuddy-mcp",
+        "qwen-settings",
+        "kimi-mcp",
+        "codebuddy-mcp",
+        "qoder-mcp",
+        "trae-mcp",
+        "cherry-studio-mcp",
+        "iflow-settings",
+    ):
         assert (
             json.loads((root / "clients" / (client + ".json")).read_text("utf-8"))[
                 "mcpServers"
@@ -146,6 +185,8 @@ def check(exe, root):
         node = """import {event,send} from './agent-usage.mjs';
         const obj=event({id:'n1',model:'N',choices:['secret'],usage:{prompt_tokens:20,completion_tokens:6}},
             {agent:'Node',provider:'Example',session_id:'s',timestamp:'2026-03-14T13:00:00',cost_usd:0.25});
+        const qoder=event({usage:{credits:0.01528}},{agent:'Qoder',provider:'Qoder'});
+        if(qoder.agent_credit!==0.01528) throw Error('missing Qoder credit');
         if(JSON.stringify(obj).includes('secret')) throw Error('leak');
         console.log(JSON.stringify(await send([obj,obj],{port:Number(process.argv[1])})));"""
         out = subprocess.run(
@@ -169,7 +210,36 @@ def check(exe, root):
         assert json.loads(get("api/quotas"))["items"][0]["remaining"] == 93
         # 以模拟快照验证国内平台的 HTTP 导入、余额查询和单平台选择。严禁依赖操作者的凭据。
         info = json.loads(get("api/quotas"))
-        assert len([item for item in info["providers"] if item.get("id")]) >= 7
+        assert {item.get("id") for item in info["providers"]} >= {
+            "mimo",
+            "tokenhub",
+            "deepseek",
+            "moonshot",
+            "kimi_code",
+            "glm",
+            "minimax",
+            "baidu",
+            "aliyun",
+            "volcengine",
+            "tencent",
+        }
+        native_import = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/desktop-import",
+            data=json.dumps(
+                {
+                    "client": "trae",
+                    "format": "csv",
+                    "text": "session_id,request_id,time,credits,input_tokens,output_tokens\ns1,r1,2026-03-16T12:00:00,7.123,40,10\n",
+                }
+            ).encode(),
+            headers={"X-Agent-Usage": "dashboard", "Content-Type": "application/json"},
+        )
+        with client.open(native_import, timeout=6) as resp:
+            assert json.load(resp)["inserted"] == 1
+        imported = json.loads(
+            get("api/report?from=2026-03-16&to=2026-03-16&agent=TRAE")
+        )["summary"]
+        assert imported["trae_credits"] == 7.123 and imported["tokens"] == 50
         record = {
             "quota_provider": "mimo",
             "at": 1781231000,

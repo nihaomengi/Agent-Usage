@@ -1353,3 +1353,78 @@ body:has(dialog[open]) {
 #quotaCards {
   scroll-margin-top: 92px;
 }
+
+/* 客户端接入卡片按内容宽度折行。状态同时有文字，深色模式沿用系统主题色。 */
+.nativeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.nativeAgent {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(145deg, var(--tint), var(--card) 80%);
+  transition:
+    transform 0.22s ease,
+    box-shadow 0.22s ease;
+}
+.nativeAgent:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
+.nativeAgent strong {
+  font-size: 16px;
+  letter-spacing: -0.2px;
+}
+.nativeAgent p {
+  font-weight: 550;
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.nativeAgent small {
+  display: block;
+  color: var(--dim);
+  margin-top: 4px;
+}
+.nativeAgent .controls {
+  margin-top: auto;
+}
+.priceAudit {
+  max-height: 390px;
+  overflow: auto;
+}
+.priceAudit .item {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.priceAudit b,
+.priceAudit small {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.priceAudit .controls {
+  font-variant-numeric: tabular-nums;
+}
+.cnArea > .cardhead {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+@media (max-width: 640px) {
+  .nativeGrid {
+    grid-template-columns: 1fr;
+  }
+  .cnService {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nativeAgent,
+  .nativeAgent:hover {
+    transition: none;
+    transform: none;
+  }
+}

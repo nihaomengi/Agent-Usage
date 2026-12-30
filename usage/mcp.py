@@ -127,12 +127,30 @@ def compact(row):
         reported_usd=row["reported"] / 1e9,
         estimated_usd=row["estimated"] / 1e9,
         workbuddy_credits=row["credits"],
+        qoder_credits=row["qoder_credits"],
+        trae_credits=row["trae_credits"],
+        unmetered_records=row["unmetered"],
         priced_subtotal_usd=row["usd"],
         unpriced_tokens=row["unknown"],
         errors=row["failures"],
         mean_latency_ms=row["ms"],
         first=row["first"],
         last=row["last"],
+    )
+
+
+def points_text(row):
+    return (
+        " / ".join(
+            f"{label} {row[k]}"
+            for k, label in (
+                ("workbuddy_credits", "WorkBuddy"),
+                ("qoder_credits", "Qoder"),
+                ("trae_credits", "TRAE"),
+            )
+            if row[k] is not None
+        )
+        or "—"
     )
 
 
@@ -222,7 +240,7 @@ def call(db, name, args):
         "from": str(start),
         "to": str(end),
         "summary": compact(doc["summary"]),
-        "note": "费用为逐记录上报金额加其余已定价估算，未定价单列，缓存和推理分别包含在输入和输出中。",
+        "note": "费用为逐记录上报金额加其余已定价估算，未定价单列，缓存和推理分别包含在输入和输出中。积分按平台独立统计，缺 Token 的记录只计积分和次数。",
     }
     if suffix == "session":
         sid = next(
@@ -260,6 +278,9 @@ def call(db, name, args):
                     "unit_price",
                     "price_model",
                     "credits",
+                    "qoder_credits",
+                    "trae_credits",
+                    "unmetered",
                 )
             }
             for r in details(db, {**q, "limit": cap})["items"]
@@ -275,6 +296,10 @@ def call(db, name, args):
                 usd=t["usd"],
                 records=t["requests"],
                 unpriced_tokens=t["unknown"],
+                unmetered_records=t["unmetered"],
+                workbuddy_credits=t["credits"],
+                qoder_credits=t["qoder_credits"],
+                trae_credits=t["trae_credits"],
             )
             for t in points
         ]
@@ -297,13 +322,13 @@ def call(db, name, args):
     if suffix in ("table", "dashboard"):
         lines = [
             f"{start} — {end} · {data['summary']['tokens']:,} Token",
-            f"| {ALIASES[dim]} | Token | 会话 | 上报 $ | 估算 $ | WorkBuddy 积分 | 未计价 Token |",
-            "|--|--:|--:|--:|--:|--:|--:|",
+            f"| {ALIASES[dim]} | Token | 会话 | 上报 $ | 估算 $ | 分平台积分 | 缺 Token 记录 | 未计价 Token |",
+            "|--|--:|--:|--:|--:|--:|--:|--:|",
         ]
         for r in data["rows"]:
             title = r["label"].replace("|", "／").replace("\n", " ")
             lines.append(
-                f"| {title} | {r['tokens']:,} | {r['sessions']} | {r['reported_usd']:.5f} | {r['estimated_usd']:.5f} | {r['workbuddy_credits'] if r['workbuddy_credits'] is not None else '—'} | {r['unpriced_tokens']:,} |"
+                f"| {title} | {r['tokens']:,} | {r['sessions']} | {r['reported_usd']:.5f} | {r['estimated_usd']:.5f} | {points_text(r)} | {r['unmetered_records']} | {r['unpriced_tokens']:,} |"
             )
         text = "\n".join([*lines, data["note"]])
     return data, text

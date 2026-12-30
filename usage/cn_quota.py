@@ -36,6 +36,10 @@ ENDPOINTS = {
         "AGENT_USAGE_MIMO_KEY",
     ),
     "tokenhub": ("腾讯云 TokenHub", "", "AGENT_USAGE_TCCLI"),
+    "aliyun": ("阿里云 · 百炼账户", "", "AGENT_USAGE_ALIYUN_CLI"),
+    "volcengine": ("火山引擎 · 方舟账户", "", "AGENT_USAGE_VOLC_CLI"),
+    "tencent": ("腾讯云 · 混元账户", "", "AGENT_USAGE_TENCENT_CLI"),
+    "baidu": ("百度智能云 · 千帆账户", "", "AGENT_USAGE_BAIDU_AK"),
 }
 TIPS = {
     "deepseek": "DeepSeek 开放平台 · API 余额、充值与赠送余额",
@@ -45,6 +49,19 @@ TIPS = {
     "minimax": "国内套餐 · 按模型读取可用次数与到期时间",
     "mimo": "个人套餐 · 使用 tp- 开头的专用 Key 查询本周期积分",
     "tokenhub": "个人版 · 设置已配置腾讯云 CLI 的绝对路径，不读取本地密钥文件",
+    "aliyun": "阿里云可用额度、现金与信控额度 · 独立于百炼 Token Plan",
+    "volcengine": "火山引擎可用余额、现金与欠费 · 独立于方舟订阅",
+    "tencent": "腾讯云国内站账户余额 · 与 TokenHub 套餐积分分开",
+    "baidu": "百度智能云现金余额 · 使用有财务查询权限的独立 AK 与 SK",
+}
+
+
+# CLI 类型仅从专用环境变量读取可执行文件，网页不能指定可执行路径或传入额外参数。
+CLI_COMMANDS = {
+    "aliyun": ("aliyun", "bssopenapi", "QueryAccountBalance"),
+    "volcengine": ("ve", "billing", "QueryBalanceAcct", "--output", "json"),
+    "tencent": ("tccli", "billing", "DescribeAccountBalance", "--output", "json"),
+    "tokenhub": ("tccli", "tokenhub", "DescribeTokenPlanPersonalPackage"),
 }
 
 
@@ -60,43 +77,155 @@ def reset(value):
     return timestamp(value)
 
 
-def tccli(path):
-    """使用已配置的官方 CLI 完成腾讯云签名。仅执行只读套餐查询，绝不拼接 shell 命令。"""
+def run_cli(kind, path):
+    """委托云厂商 CLI 签名。失败时丢弃 stdout/stderr，不从本地登录文件提取凭据。"""
     exe = Path(path).expanduser()
+    name, *args = CLI_COMMANDS[kind]
     if (
         not exe.is_absolute()
-        or exe.name.lower() not in ("tccli", "tccli.exe")
+        or exe.name.lower() not in (name, name + ".exe")
         or not exe.is_file()
     ):
-        raise ValueError("腾讯云 CLI 路径无效")
-    product = os.getenv("AGENT_USAGE_TOKENHUB_PRODUCT", "personal")
-    if product not in ("personal", "personal-hunyuan"):
-        raise ValueError("套餐类型不支持")
+        raise ValueError("官方 CLI 路径无效")
+    if kind == "tokenhub":
+        product = os.getenv("AGENT_USAGE_TOKENHUB_PRODUCT", "personal")
+        if product not in ("personal", "personal-hunyuan"):
+            raise ValueError("套餐类型不支持")
+        args.extend(
+            [
+                "--ProductType",
+                product,
+                "--region",
+                os.getenv("AGENT_USAGE_TOKENHUB_REGION", "ap-guangzhou"),
+                "--output",
+                "json",
+            ]
+        )
     p = subprocess.run(
-        [
-            str(exe),
-            "tokenhub",
-            "DescribeTokenPlanPersonalPackage",
-            "--ProductType",
-            product,
-            "--region",
-            os.getenv("AGENT_USAGE_TOKENHUB_REGION", "ap-guangzhou"),
-            "--output",
-            "json",
-        ],
+        [str(exe), *args],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=20,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if p.returncode or len(p.stdout) > 1000000:
-        raise ValueError("腾讯云 CLI 查询失败")
+        raise ValueError("云账户查询失败")
     return json.loads(p.stdout)
+
+
+def tccli(path):
+    return run_cli("tokenhub", path)
+
+
+def cash(value):
+    # 阿里云金额字符串可能包含千分位；负数表示欠费，不能截断到零。
+    raw = str(value).strip()
+    if "," in raw:
+        import re
+
+        if not re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", raw):
+            raise ValueError("金额格式不正确")
+        raw = raw.replace(",", "")
+    return number(raw, 10**13, -(10**13))
+
+
+def cloud_balance(kind, body, at):
+    source = ENDPOINTS[kind][0]
+    currency = "CNY"
+    if kind == "aliyun":
+        if str(body.get("Success", "true")).lower() != "true":
+            raise ValueError("云账户查询失败")
+        data = body.get("Data", body)
+        currency = field(data["Currency"], 8).upper()
+        if currency not in ("CNY", "USD", "JPY", "HKD", "EUR", "SGD"):
+            raise ValueError("币种不支持")
+        amount = cash(data["AvailableAmount"])
+        parts = [
+            ("现金", "AvailableCashAmount"),
+            ("信控", "CreditAmount"),
+            ("冻结", "FreezeAmount"),
+        ]
+    elif kind == "volcengine":
+        if (body.get("ResponseMetadata") or {}).get("Error"):
+            raise ValueError("云账户查询失败")
+        data = body.get("Result", body)
+        currency = field(data.get("Currency") or "CNY", 8).upper()
+        if currency not in ("CNY", "USD"):
+            raise ValueError("币种不支持")
+        amount = cash(data["AvailableBalance"])
+        parts = [
+            ("现金", "CashBalance"),
+            ("欠费", "ArrearsBalance"),
+            ("冻结", "FreezeAmount"),
+            ("信控", "CreditLimit"),
+        ]
+    elif kind == "tencent":
+        data = body.get("Response", body)
+        if data.get("Error"):
+            raise ValueError("云账户查询失败")
+        # 国内站返回单位为分。RealBalance 是高精度口径，Balance 是同一余额，不能相加。
+        amount = cash(first(data, "RealBalance", "Balance")) / 100
+        parts = []
+    elif kind == "baidu":
+        amount = cash(body["cashBalance"])
+        parts = []
+    else:
+        raise ValueError("不支持的账户")
+    details = [
+        f"{title} {cash(data[k])} {currency}"
+        for title, k in parts
+        if data.get(k) not in (None, "")
+    ]
+    return dict(
+        name=source,
+        source=source,
+        at=at,
+        unit=currency,
+        kind="balance",
+        remaining=amount,
+        note=" · ".join(["云账户共享余额", *details]),
+    )
+
+
+def baidu_balance(access_id, secret):
+    """仅使用百度官方 SDK 签名固定的只读财务请求。SK 不进入请求头、URL 或账本。"""
+    if not access_id or not secret:
+        raise ValueError("缺少百度云凭据")
+    from baidubce.auth import bce_v1_signer
+    from baidubce.auth.bce_credentials import BceCredentials
+    from baidubce import utils
+    from .quotas import request_json
+
+    # SDK 调试级别可记录鉴权细节。限制到警告及以上，避免宿主启用 DEBUG 后泄出。
+    import logging
+
+    logging.getLogger(bce_v1_signer.__name__).setLevel(logging.WARNING)
+    host = b"billing.baidubce.com"
+    path = b"/v1/finance/cash/balance"
+    now = int(time.time())
+    headers = {
+        b"Host": host,
+        b"Content-Type": b"application/json; charset=utf-8",
+        b"Content-Length": b"0",
+        b"x-bce-date": utils.get_canonical_time(now),
+    }
+    headers[b"Authorization"] = bce_v1_signer.sign(
+        BceCredentials(access_id, secret), b"POST", path, headers, {}, timestamp=now
+    )
+    return request_json(
+        "https://" + (host + path).decode("ascii"),
+        {k.decode("ascii"): v.decode("ascii") for k, v in headers.items()},
+        data=b"",
+    )
 
 
 def query(kind, key, fetch):
     if kind == "tokenhub":
         data = tccli(key)
+    elif kind == "baidu":
+        data = baidu_balance(key, os.getenv("AGENT_USAGE_BAIDU_SK"))
+    elif kind in CLI_COMMANDS:
+        data = run_cli(kind, key)
     else:
         # 智谱官方用量插件使用裸 Authorization。其他适配器遵循各自的 Bearer 协议。
         headers = {"Authorization": key if kind == "glm" else "Bearer " + key}
@@ -158,7 +287,9 @@ def parse(kind, body, at=None):
             raise ValueError("额度缺少计量")
         return item
 
-    if kind == "moonshot":
+    if kind in ("aliyun", "volcengine", "tencent", "baidu"):
+        yield cloud_balance(kind, body, at)
+    elif kind == "moonshot":
         note = []
         for k, title in [("cash_balance", "现金"), ("voucher_balance", "代金券")]:
             if data.get(k) is not None:

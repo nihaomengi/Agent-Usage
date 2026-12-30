@@ -1,6 +1,7 @@
 """在指定的独立目录生成 Windows x64 程序。仅打包白名单内资源，不读取本地配置。"""
 
 import os
+from importlib import metadata
 from pathlib import Path
 import platform
 import shutil
@@ -57,6 +58,14 @@ for name in ("README.md", "config.example.json"):
     if (root / name).exists():
         shutil.copyfile(root / name, dest / name)
 shutil.copytree(root / "licenses", dest / "licenses")
+# 百度官方 SDK 的 wheel 没有包含其许可证，仓库保留上游许可；依赖许可随实际安装版本打包。
+for package in ("future", "six", "pycryptodome", "crc32c"):
+    dist = metadata.distribution(package)
+    for rel in dist.files or ():
+        if ".dist-info" in str(rel) and rel.name.startswith("LICENSE"):
+            target = dest / "licenses" / package / Path(*rel.parts[1:])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(dist.locate_file(rel), target)
 shutil.copyfile(root / "scripts/install_daily.ps1", dest / "install_daily.ps1")
 for filename in ("agent-usage.mjs", "agent_usage_sdk.py"):
     shutil.copyfile(root / "plugins" / filename, dest / filename)

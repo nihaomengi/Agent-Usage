@@ -188,6 +188,11 @@ class Service(http.server.ThreadingHTTPServer):
         self.status = {"busy": False, "at": 0, "sources": [], "errors": []}
         with contextlib.closing(database()):
             self.key = token()
+        from .cn_desktop import NAMES
+
+        # 给用户提供固定的导入位置。目录只存用户主动放入的离线文件。
+        for kind in NAMES:
+            (home() / "inbox" / kind).mkdir(parents=True, exist_ok=True)
 
     def update(self, external=False):
         if not self.guard.acquire(blocking=False):
@@ -321,6 +326,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ):
                 raise ValueError("请使用 4 MB 以内的 JSON")
             body = json.loads(self.rfile.read(size))
+            if path == "/api/desktop-import":
+                from .cn_desktop import import_text
+
+                with contextlib.closing(database()) as db:
+                    return self.send(import_text(db, body))
             if path == "/api/scan":
                 if "provider" in body:
                     # 单平台刷新不触发其他账号请求，也不将表单密钥放入常驻状态。

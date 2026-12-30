@@ -20,6 +20,8 @@ create table if not exists calls(
 create index if not exists byday on calls(day);
 create table if not exists wb_points(uid text,agent text,provider text,microcredits integer,
  primary key(agent,provider,uid));
+create table if not exists cny_fees(uid text,agent text,provider text,nano_cny integer,fx real,
+ primary key(agent,provider,uid));
 create table if not exists scanned(path text primary key, size integer, modified integer, issues integer);
 create table if not exists preferences(k text primary key, v text);
 create table if not exists snapshots(name text primary key, payload text);
@@ -196,9 +198,22 @@ def normalize(r):
     ):
         raise ValueError("总量或输入、输出的子项不一致")
     status = field(r.get("status", "ok"), 32)
+    # 部分客户端仅记录积分。保留会话与请求并显式标识 Token 缺失，避免把未知计为免费。
+    if (
+        not inp + out
+        and status == "ok"
+        and agent in ("Qoder", "TRAE")
+        and r.get("agent_credit") is not None
+    ):
+        status = "unmetered"
     if (
         not inp + out
         and status not in ("error", "failed")
+        and not (
+            status == "unmetered"
+            and agent in ("Qoder", "TRAE")
+            and r.get("agent_credit") is not None
+        )
         and r.get("cost_usd") is None
     ):
         raise ValueError("缺少有效的 Token 用量")
@@ -233,17 +248,40 @@ def insert(db, rows):
     # 批次要么全部通过校验，要么整批回滚。同一请求的不同用量需显式修正，不能静默覆盖。
     added = 0
     for r in rows:
+        cny = None
+        if r.get("cost_cny") is not None and r.get("agent") == "Cherry Studio":
+            if r.get("cost_usd") is not None:
+                raise ValueError("一笔请求不可同时登记两种货币")
+            # 固定首次入账时的本机汇率。重新扫描或之后修改汇率不会改变当时上报的美元折算值。
+            cny = int((number(r["cost_cny"], 10**6) * 10**9).to_integral_value())
+            prior = db.execute(
+                "select nano_cny,fx from cny_fees where uid=? and agent=? and provider=?",
+                (r["id"], r["agent"], r["provider"]),
+            ).fetchone()
+            if prior and prior[0] != cny:
+                raise ValueError("原始金额不匹配")
+            fx = prior[1] if prior else preferences(db)["fx"]
+            r = {**r, "cost_usd": Decimal(cny) / 10**9 / Decimal(str(fx))}
         event = normalize(r)
-        # WorkBuddy 积分与货币分账。使用百万分之一积分整数，显式零和缺失值分开。
+        # 沿用已有积分表的复合键。各平台独立累计百万分之一积分，跨平台和现金不可相加。
+        points = (
+            r.get("wb_credit")
+            if event[1] == "WorkBuddy"
+            else (r.get("agent_credit") if event[1] in ("Qoder", "TRAE") else None)
+        )
         credit = (
             None
-            if r.get("wb_credit") is None or event[1] != "WorkBuddy"
-            else int((number(r["wb_credit"], 10**7) * 1_000_000).to_integral_value())
+            if points is None
+            else int((number(points, 10**7) * 1_000_000).to_integral_value())
         )
         cur = db.execute(
             "insert or ignore into calls values(" + ",".join(["?"] * 20) + ")", event
         )
         if cur.rowcount:
+            if cny is not None:
+                db.execute(
+                    "insert into cny_fees values(?,?,?,?,?)", (*event[:3], cny, fx)
+                )
             if credit is not None:
                 db.execute(
                     "insert into wb_points values(?,?,?,?)", (*event[:3], credit)
@@ -255,6 +293,17 @@ def insert(db, rows):
             ).fetchone()
             if tuple(old) != event:
                 raise ValueError("相同请求 ID 已存在且内容不同")
+            if credit is not None:
+                old_credit = db.execute(
+                    "select microcredits from wb_points where uid=? and agent=? and provider=?",
+                    event[:3],
+                ).fetchone()
+                if old_credit is None:
+                    db.execute(
+                        "insert into wb_points values(?,?,?,?)", (*event[:3], credit)
+                    )
+                elif old_credit[0] != credit:
+                    raise ValueError("相同请求的积分不一致")
     return added
 
 
@@ -278,7 +327,14 @@ def view(db):
         where t.sid is null or a.quality not in ('agy-status','agy-result','gemini-command','gemini-log')
            or (a.quality in ('agy-status','gemini-command') and t.sampled>t.detailed)
            or (a.quality in ('agy-result','gemini-log') and t.detailed>=t.sampled)""")
-    db.execute("create temp view incoming as select * from local_calls")
+    # 同一会话既有客户端逐次调用又有导出汇总时优先原生数据；没有会话号时仅依赖事件 ID。
+    db.execute("""create temp view native_calls as select a.* from local_calls a
+        where (a.quality!='cherry-agent' or not exists (
+        select 1 from calls x where x.agent=a.agent and x.sid=a.sid and x.quality='cherry-transcript'))
+        and (a.quality not in ('trae-export','qoder-export','cherry-legacy') or a.sid='' or not exists (
+        select 1 from calls x where x.agent=a.agent and x.sid=a.sid and x.quality in ('trae','qoder','cherry','cherry-transcript','cherry-agent')
+        ))""")
+    db.execute("create temp view incoming as select * from native_calls")
     if proxy:
         # 使用本地明确列出的客户端，排除 CC Switch 从 JSONL 回填的所有会话。
         # 旧版 Codex 等输入只含缓存读，新格式可能还含写入，最终统一到输入含缓存的口径。
@@ -294,7 +350,7 @@ def view(db):
         db.commit()
         db.execute("drop view temp.incoming")
         db.execute(
-            """create temp view incoming as select * from local_calls
+            """create temp view incoming as select * from native_calls
           union all select l.request_id,'CC · '||l.app_type,coalesce(nullif(p.name,''),l.provider_type,'API'),
           l.created_at,date(l.created_at,'unixepoch','localtime'),strftime('%H',l.created_at,'unixepoch','localtime'),
           '未归属',coalesce(l.session_id,''),coalesce(nullif(l.model,''),l.request_model,'未知模型'),'main','standard',

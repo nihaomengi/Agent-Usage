@@ -278,6 +278,11 @@ def choices(model, provider):
     name = model.lower().removeprefix("models/")
     vendor = provider.lower().strip()
     aliases = [name]
+    # WorkBuddy 免费档保留原始积分。只有腾讯混元确切同名的基础型号可用作等价 API 报价。
+    if vendor in ("腾讯", "workbuddy", "tencent") and re.fullmatch(
+        r"hy\d+(?:\.\d+)?(?:-(?:flash|preview|pro))?-free", name
+    ):
+        aliases.append(name.removesuffix("-free"))
     if "gemini-" in name:
         aliases.append(re.sub(r"-(?:low|medium|high|max|minimal|thinking)$", "", name))
     aliases.append(re.sub(r"-\d{4}-\d{2}-\d{2}$", "", name))
@@ -317,6 +322,9 @@ def choices(model, provider):
             yield "anthropic/" + m
         if "/" in m:
             yield "openrouter/" + m
+        elif re.fullmatch(r"hy\d+(?:\.\d+)?(?:-(?:flash|preview|pro))?", m):
+            # 原厂目录缺少新型号时使用公开路由的同型号报价，禁止跨版本或用 TEE 版代替。
+            yield "openrouter/tencent/" + m
 
 
 class Book:
@@ -409,6 +417,8 @@ class Book:
     def search(self, q):
         term = q.get("q", "").strip().lower()
         term = SEARCH_CN.get(term, term)
+        if re.fullmatch(r"hy\d+(?:\.\d+)?(?:-(?:flash|preview|pro))?-free", term):
+            term = term.removesuffix("-free")
         matches = {}
         for src in ("OpenRouter", "LiteLLM", "models.dev"):
             date, items = self.version(src, "")

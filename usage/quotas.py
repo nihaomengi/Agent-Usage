@@ -114,12 +114,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def get(url, headers):
+    return request_json(url, headers)
+
+
+def request_json(url, headers, data=None):
     # 拒绝重定向，避免密钥随跳转发送给其他域。自定义端点只能在本机配置文件内声明。
     p = urllib.parse.urlsplit(url)
     if p.scheme != "https" or not p.hostname or p.username or p.password or p.fragment:
         raise ValueError("端点需使用 HTTPS")
     req = urllib.request.Request(
         url,
+        data=data,
         headers={
             **headers,
             "Accept": "application/json",
@@ -227,7 +232,7 @@ def refresh(db, only=None, temporary=None):
     if temporary is not None:
         if (
             not only
-            or only == "tokenhub"
+            or not MANDATORY[only][1]
             or not isinstance(temporary, str)
             or not temporary.strip()
             or len(temporary) > 8192
@@ -239,7 +244,7 @@ def refresh(db, only=None, temporary=None):
         if only and k != only:
             continue
         key = temporary if temporary is not None else os.getenv(var)
-        if not key:
+        if not key or (k == "baidu" and not os.getenv("AGENT_USAGE_BAIDU_SK")):
             if only:
                 errors.append(name + " · 未配置查询凭据")
             continue
@@ -318,13 +323,16 @@ def balances(db):
             {
                 "name": n,
                 "variable": var,
-                "connected": bool(os.getenv(var)),
+                "connected": bool(os.getenv(var))
+                and (k != "baidu" or bool(os.getenv("AGENT_USAGE_BAIDU_SK"))),
                 **(
                     {
                         "id": k,
                         "hint": cn_quota.TIPS[k],
                         "host": urllib.parse.urlsplit(MANDATORY[k][1]).hostname,
                         "state": states.get(k, ""),
+                        "command": " ".join(cn_quota.CLI_COMMANDS.get(k, ())),
+                        "extra": "AGENT_USAGE_BAIDU_SK" if k == "baidu" else "",
                     }
                     if k in cn_quota.TIPS
                     else {}

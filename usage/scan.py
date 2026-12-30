@@ -91,7 +91,11 @@ def last_limits(db, paths):
 
 
 def parse(kind, f, stats, limits):
-    from . import cn_agents
+    from . import cn_agents, cn_desktop
+
+    if kind in cn_desktop.NAMES:
+        yield from cn_desktop.parse(kind, f, stats, lines)
+        return
 
     if kind in cn_agents.NAMES:
         yield from cn_agents.parse(kind, f, stats, limits, lines)
@@ -198,14 +202,17 @@ def parse(kind, f, stats, limits):
 def scan(db):
     results = []
     for kind, root in sources():
-        paths = list(files(kind, root)) if root.is_dir() else []
+        # 多发行版按同一客户端汇总，自定义路径与自动扫描可能重叠。
+        roots = root if isinstance(root, tuple) else (root,)
+        roots = [folder for folder in roots if folder.is_dir()]
+        paths = list(dict.fromkeys(f for folder in roots for f in files(kind, folder)))
         stats = dict(
             source=kind,
             files=len(paths),
             changed=0,
             added=0,
             issues=0,
-            exists=root.is_dir(),
+            exists=bool(roots),
         )
         results.append(stats)
         if kind in ("antigravity", "agy"):
@@ -219,14 +226,22 @@ def scan(db):
         for f in paths:
             try:
                 st = f.stat()
+                size, modified = st.st_size, st.st_mtime_ns
+                # SQLite WAL 中的新消息未必会更新主文件。将两者的变化都纳入增量判断。
+                if f.name in ("database.db", "local.db", "cherrystudio.sqlite"):
+                    with f.open("rb") as src:
+                        if src.read(16) != b"SQLite format 3\0":
+                            stats["note"] = "数据库加密或格式不兼容，请使用用量导出"
+                            continue
+                    wal = f.with_name(f.name + "-wal")
+                    if wal.exists():
+                        tail = wal.stat()
+                        size += tail.st_size
+                        modified = max(modified, tail.st_mtime_ns)
                 old = db.execute(
                     "select size,modified,issues from scanned where path=?", (str(f),)
                 ).fetchone()
-                if (
-                    kind != "opencode"
-                    and old
-                    and (st.st_size, st.st_mtime_ns) == tuple(old[:2])
-                ):
+                if kind != "opencode" and old and (size, modified) == tuple(old[:2]):
                     stats["issues"] += old[2]
                     continue
                 stats["changed"] += 1
@@ -243,10 +258,23 @@ def scan(db):
                         snapshot(db, v)
                     db.execute(
                         "insert or replace into scanned values(?,?,?,?)",
-                        (str(f), st.st_size, st.st_mtime_ns, stats["issues"] - before),
+                        (str(f), size, modified, stats["issues"] - before),
                     )
                 stats["added"] += added
             except Exception:
                 # 文件可能正在追加、移动或压缩失败。发生错误时保留旧游标，下一次重试。
                 stats["issues"] += 1
+        if kind in ("trae", "qoder", "cherry", "iflow"):
+            from .cn_desktop import NAMES
+
+            stats["records"], stats["unmetered"] = db.execute(
+                "select count(*),coalesce(sum(status='unmetered'),0) from calls where agent=?",
+                (NAMES[kind],),
+            ).fetchone()
+            if paths and not stats["records"] and not stats.get("note"):
+                stats["note"] = (
+                    "有文件，未找到有效计量"
+                    if not stats["issues"]
+                    else "文件暂不可读或格式不同"
+                )
     return results

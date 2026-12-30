@@ -26,6 +26,11 @@ FIELDS = (
     "priced",
     "credits",
     "credit_records",
+    "qoder_credits",
+    "qoder_credit_records",
+    "trae_credits",
+    "trae_credit_records",
+    "unmetered",
 )
 CLASSES = ("cost_in", "cost_read", "cost_write", "cost_out")
 SESSION = "agent||char(31)||provider||char(31)||sid"
@@ -81,7 +86,9 @@ def fold(a, r):
 
 
 def finish(a, key=""):
-    a["credits"] = a["credits"] / 1e6 if a["credit_records"] else None
+    for prefix in ("", "qoder_", "trae_"):
+        name = prefix + "credits"
+        a[name] = a[name] / 1e6 if a[prefix + "credit_records"] else None
     a["key"] = key
     a["sessions"] = len(a.pop("seen"))
     a["modelCount"] = len(a.pop("models"))
@@ -108,10 +115,15 @@ def report(db, q):
     min(stamp) first,max(stamp) last,count(*) requests,sum(status in ('error','failed')) failures,
     coalesce(sum(latency),0) latency,count(latency) timed,sum(inp) inp,sum(cache) cache,
     sum(writing) writing,sum(out) out,sum(reason) reason,sum(reported) reported,
-    coalesce(sum(microcredits),0) credits,count(microcredits) credit_records
+    coalesce(sum(microcredits) filter(where agent='WorkBuddy'),0) credits,count(microcredits) filter(where agent='WorkBuddy') credit_records,
+    coalesce(sum(microcredits) filter(where agent='Qoder'),0) qoder_credits,count(microcredits) filter(where agent='Qoder') qoder_credit_records,
+    coalesce(sum(microcredits) filter(where agent='TRAE'),0) trae_credits,count(microcredits) filter(where agent='TRAE') trae_credit_records,
+    sum(status='unmetered') unmetered
     from events left join wb_points using(agent,provider,uid) where {cond} group by bucket,day,high,agent,provider,project,model,role,mode,sid,reported is null"""
     full = empty()
     tables = {k: defaultdict(empty) for k in DIMS}
+    # 按模型保留去重后的报价来源，界面可以直接解释别名及第三方参考价。
+    quote_sources = defaultdict(set)
     buckets = defaultdict(empty)
     frame = q.get("dimension", "model")
     if frame not in DIMS:
@@ -131,6 +143,12 @@ def report(db, q):
             unknown=missing,
             priced=r["requests"] if known else 0,
         )
+        if known:
+            quote_sources[r["model"]].add(("数据源上报", r["model"]))
+        elif r["inp"] or r["out"]:
+            ident = (r["model"], r["provider"], r["day"], r["high"])
+            _, title, _, _ = rates.resolve(*ident)
+            quote_sources[r["model"]].add((title, rates.matched.get(ident, r["model"])))
         r.update(zip(CLASSES, components))
         r["session"] = "\x1f".join([r["agent"], r["provider"], r["sid"]])
         fold(full, r)
@@ -179,6 +197,7 @@ def report(db, q):
     }
     return {
         "summary": finish(full),
+        "quotes": {k: sorted(v) for k, v in quote_sources.items()},
         "groups": groups,
         "trend": trend,
         "dimension": frame,
@@ -197,10 +216,22 @@ def details(db, q):
     rates = Book(db)
     rows = []
     for event in db.execute(
-        f"select events.*,microcredits/1000000.0 credits from events left join wb_points using(agent,provider,uid) where {cond} order by stamp desc,uid desc limit ? offset ?",
+        f"""select events.*,
+        case when agent='WorkBuddy' then microcredits/1000000.0 end credits,
+        case when agent='Qoder' then microcredits/1000000.0 end qoder_credits,
+        case when agent='TRAE' then microcredits/1000000.0 end trae_credits,
+        (status='unmetered') unmetered
+        from events left join wb_points using(agent,provider,uid) where {cond} order by stamp desc,uid desc limit ? offset ?""",
         [*args, limit + 1, offset],
     ):
         entry = dict(event)
+        if entry["agent"] == "Cherry Studio":
+            fee = db.execute(
+                "select nano_cny,fx from cny_fees where uid=? and agent=? and provider=?",
+                (entry["uid"], entry["agent"], entry["provider"]),
+            ).fetchone()
+            if fee:
+                entry.update(reported_cny=fee[0] / 1e9, original_fx=fee[1])
         if entry["agent"] == "Antigravity" and entry["sid"]:
             ref = db.execute(
                 "select at,usd,sub from ag_estimate where sid=?", (entry["sid"],)

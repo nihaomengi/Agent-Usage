@@ -82,7 +82,14 @@ def event(
     ):
         if (raw.get(k) or {}).get(item) is not None:
             usage[k] = {item: raw[k][item]}
+    # Qoder 可能只上报积分。明确限定客户端，避免把任意平台的 credits 当作同一种单位。
+    points = raw.get("credits") if agent in ("Qoder", "TRAE") else None
     return dict(
+        **(
+            {"agent_credit": points}
+            if points is not None and isinstance(points, (int, float))
+            else {}
+        ),
         id=event_id
         or response.get("id")
         or response.get("responseId")

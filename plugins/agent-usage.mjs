@@ -37,6 +37,10 @@ export function event(
     if (raw[name]?.[key] != null) usage[name] = { [key]: raw[name][key] };
   }
   return {
+    // 仅传递有明确来源的积分，不把整个客户端响应写入账本。
+    ...(["Qoder", "TRAE"].includes(agent) && Number.isFinite(raw.credits)
+      ? { agent_credit: raw.credits }
+      : {}),
     id:
       id ??
       response.id ??

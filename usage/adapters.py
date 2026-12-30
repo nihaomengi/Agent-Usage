@@ -243,12 +243,14 @@ def ingest(db, body, meta=None):
 
 def defaults():
     from .cn_agents import roots
+    from . import cn_desktop
 
     folder = Path.home()
     appdata = Path(os.environ.get("APPDATA", folder / ".config"))
     extensions = appdata / "Code/User/globalStorage"
     return {
         **roots(folder),
+        **cn_desktop.roots(folder),
         "antigravity": folder / ".gemini/antigravity",
         "agy": folder / ".gemini/antigravity-cli",
         "opencode": folder / ".local/share/opencode",
@@ -265,11 +267,19 @@ def extra_sources():
     for k, root in defaults().items():
         value = custom.get(k, root)
         if value:
-            yield k, Path(value).expanduser()
+            if isinstance(value, (tuple, list)):
+                yield k, tuple(Path(p).expanduser() for p in value)
+            else:
+                yield k, Path(value).expanduser()
 
 
 def extra_files(kind, root):
     from .cn_agents import NAMES, files
+    from . import cn_desktop
+
+    if kind in cn_desktop.NAMES:
+        yield from cn_desktop.files(kind, root)
+        return
 
     if kind in NAMES:
         yield from files(kind, root)

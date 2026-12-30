@@ -18,7 +18,7 @@
 - **动态排行** 按小时、天或月累计播放前十名，支持暂停、重播、拖动和 0.5 至 4 倍变速。右上角下载当前明细、透视表或逐帧排名 CSV。表格搜索只影响当前列表和它的导出。
 - **额度与账单** 显示数据来源、采样时间和已知的重置时间。超过重置时间的旧快照会标记过期。本机自然月预算和供应商账户独立于图表日期。
 
-## v1.2 国内模型、额度与 Agent
+## v1.3 国内模型、额度与 Agent
 
 ### 查余额和套餐
 
@@ -33,10 +33,16 @@
 | MiniMax 国内 Coding Plan | `AGENT_USAGE_MINIMAX_KEY` | 按套餐接口中的模型和窗口展示剩余次数。旧版 coding_plan/remains 的 usage_count 按剩余量处理 |
 | [小米 MiMo Token Plan](https://mimo.mi.com/docs/zh-CN/api/asset/credits-get) | `AGENT_USAGE_MIMO_KEY` | 专用 tp- 密钥，查询周期积分及结束时间，UTC 转本地时间 |
 | [腾讯云 TokenHub](https://cloud.tencent.com/document/api/1823/140967) | `AGENT_USAGE_TCCLI` | 配置好腾讯云官方 tccli 后，设置其可执行文件绝对路径。仅读取个人套餐总积分与消耗、套餐到期和周期结束时间。可选 `AGENT_USAGE_TOKENHUB_PRODUCT` 取 personal 或 personal-hunyuan，`AGENT_USAGE_TOKENHUB_REGION` 默认 ap-guangzhou |
+| [阿里云账户](https://help.aliyun.com/zh/cli/bssopenapi-cli-reference) | `AGENT_USAGE_ALIYUN_CLI` | 配置 `aliyun` 绝对路径。查询可用额度、现金、信控等信息，保留返回币种 |
+| [火山引擎账户](https://docs.volcengine.com/docs/billing-center/query-balance-acct-query-user-account-balance-information?lang=zh) | `AGENT_USAGE_VOLC_CLI` | 配置 `ve` 绝对路径。查询方舟所在云账户的可用余额、现金、欠费和冻结金额 |
+| [腾讯云账户](https://intl.cloud.tencent.com/zh/document/product/555/50284) | `AGENT_USAGE_TENCENT_CLI` | 国内站 `tccli` 绝对路径。查询可用余额，分转为元，单独保留 TokenHub 套餐 |
+| [百度智能云账户](https://cloud.baidu.com/doc/Finance/s/Skhtyytwu) | `AGENT_USAGE_BAIDU_AK` 及 `AGENT_USAGE_BAIDU_SK` | 百度 SDK 对财务中心现金余额查询签名。请使用有最小查询权限的专用凭据 |
 
-命令行执行 `agent-usage.exe quota --provider deepseek` 只更新这一家。可选 `deepseek`、`moonshot`、`kimi_code`、`glm`、`minimax`、`mimo`、`tokenhub`。Kimi Code、GLM 和 MiniMax 的套餐查询接口可能随客户端或套餐变化。若上游只开放控制台，请使用本机快照和账单导入。百炼、火山方舟和硅基流动等平台可查已采集用量与参考单价，不能用请求记录反推账户余额。
+云账户余额可能覆盖其他云资源。它与模型预付包、个人订阅、团队积分独立。阿里云、火山引擎和腾讯云使用已配置的官方命令行工具，Windows 请指定 .exe 文件。仅在本机设置变量，不要把访问密钥写进插件、日志、配置文件或聊天记录。未配置时显示配置说明。查询遇到权限或网络错误会保留历史快照。
 
-除 DeepSeek 采用通用余额格式外，上表套餐与月之暗面余额也支持手工导入。将供应商原始查询结果放入 `payload`，填写真实采样时刻 `at`，不要包含密钥或请求正文。以下为演示数据。
+命令行执行 `agent-usage.exe quota --provider deepseek` 只更新这一家。可选 `deepseek`、`moonshot`、`kimi_code`、`glm`、`minimax`、`mimo`、`tokenhub`、`aliyun`、`volcengine`、`tencent`、`baidu`。Kimi Code、GLM 和 MiniMax 的套餐查询接口可能随客户端或套餐变化。若上游只开放控制台，请使用本机快照和账单导入。硅基流动已[停用旧接口](https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation)。硅基流动、阶跃星辰、TRAE、Qoder 等可在「额度与账单 → 国内平台查询 → 记录快照」填写控制台显示的余量、单位和重置时间。手动数据有独立来源标签和采样时刻，需按需更新。
+
+除 DeepSeek 采用通用余额格式外，上表套餐与云账户查询响应也支持手工导入。将供应商原始查询结果放入 `payload`，填写真实采样时刻 `at`，不要包含密钥或请求正文。以下为演示数据。
 
 ```json
 {"quota_provider":"mimo","at":"2026-12-30T09:00:00+08:00","payload":{"period":{"end_at":"2027-01-01 00:00:00"},"quota":{"total_credits":1000,"used_credits":279,"remaining_credits":721}}}
@@ -44,7 +50,7 @@
 
 ### 查本机 Agent、模型和价格
 
-「接入中心 → 国内 Agent → 查用量」打开该 Agent 的全部历史，点击模型、项目或会话继续查看。WorkBuddy 积分按原值单列，支持排序、逐条查看、普通表格 CSV 导出和 MCP 查询。免费窗口的百分比来自最近一条有额度的用量记录。平台积分和按 API 报价折算的参考费用属于不同口径，不相加。缺价显示未定价，不把缺失单价当成免费。第三方网关的实际折扣、订阅抵扣和 DeepSeek 峰谷价可能影响实际账单。
+「接入中心 → 国内 Agent → 查用量」打开该 Agent 的全部历史，点击模型、项目或会话继续查看。WorkBuddy、Qoder、TRAE 积分按平台单列，支持排序、逐条查看、普通表格 CSV 导出和 MCP 查询。免费窗口的百分比来自最近一条有额度的用量记录。平台积分和按 API 报价折算的参考费用属于不同口径，不相加。缺价显示未定价，不把缺失单价当成免费。第三方网关的实际折扣、订阅抵扣和 DeepSeek 峰谷价可能影响实际账单。
 
 | 客户端 | 计量来源和约束 |
 | --- | --- |
@@ -54,6 +60,28 @@
 | Kimi CLI、Kimi Code | `~/.kimi/sessions` 和 `~/.kimi-code/sessions` 中的 wire.jsonl。兼容 StatusUpdate 及 usage.record，忽略整会话累计用量避免重复计数。 |
 
 在 `sources` 中分别设置 `dsh`、`workbuddy`、`codebuddy`、`qwen`、`kimi`、`kimi_code` 为目录路径或 false。价格搜索支持千问、豆包、智谱、混元、小米、月之暗面等中文关键词，单价下方按本机汇率展示人民币。前三个公开价目来源继续每日更新，明细显示实际匹配的报价标识。没有可用计量的客户端可使用 SDK、HTTP 或导出文件接入。
+
+### 桌面客户端与历史会话
+
+「接入中心 → 国内 Agent」展示采集状态、记录数及缺少 Token 的记录。打开「接入说明」可以选择明细文件，或将大文件放进数据目录下对应的 `inbox` 子目录后点击「立即扫描」。直接选取的文件只在内存中解析，最多 5000 条，整个 HTTP 请求体上限为 4 MB。命令行和目录扫描都只保存计量字段，不保存原始对话。目录中由用户自行放入的原文件由用户管理。
+
+| 客户端 | 自动读取 | 手动导入和限制 |
+| --- | --- | --- |
+| TRAE | 国内版和国际版 `ModularData/ai-agent/database.db` 的可读 `chat_turn`、`~/.trae/cli/sessions`、`archived_sessions` 和旧版 `traces.jsonl` | `inbox/trae` 支持 rollout JSONL、含 `session_id`、`usage_time`、`extra_info` 的用量 JSON 及明细 CSV。数据库加密时请使用[账户用量导出](https://docs.trae.cn/trae-enterprise_check-individual-usage?lang=zh)。工具不访问登录信息、不解密数据库 |
+| Qoder | `~/.qoder-cn/projects`、`~/.qoder/projects` 两套 JSONL 与子 Agent，以及 QoderCN、Qoder 的 `SharedClientCache/cache/db/local.db` | `inbox/qoder` 支持 JSONL 和明细 CSV。客户端只有积分时明确标记「仅积分」，保留请求与会话数。可在 [Qoder CLI 的 /usage](https://docs.qoder.cn/cli/usage) 核对当前额度 |
+| Cherry Studio | `CherryStudio/Data/cherrystudio.sqlite` 的 [ai_usage_record](https://github.com/CherryHQ/cherry-studio/blob/main/src/main/data/db/schemas/aiUsageRecord.ts) 表和 `Data/Agents/.claude/projects` | `inbox/cherry` 支持话题 JSON、Agent JSONL 或内含 data.json 的旧版备份 ZIP。完整备份可能含密钥，只能放入本机目录，限定未压缩数据文件不超过 128 MiB。仅读取单次调用，跳过迁移汇总；有 Agent 会话映射时优先使用对应的 transcript |
+| iFlow CLI | `~/.iflow/projects` 历史 JSONL 的助手用量记录 | `inbox/iflow` 支持带 usage 或 usageMetadata 的 JSONL。没有用量的记录无法计算 Token |
+
+`sources` 中 `trae`、`qoder`、`cherry`、`iflow` 接受目录、目录数组或 false，显式配置会替换整组默认路径。默认只读扫描，不改写第三方客户端。原生与导出记录有相同会话号时优先采用原生数据。不同版本可能省略会话号、Token 或时间，无法可靠合并的记录请避免重复导入。
+
+TRAE 和 Qoder 明细 CSV 使用 UTF-8，输入 Token 含缓存读取与写入。时间支持 ISO 8601 或 Unix 秒、毫秒。会话 ID 与请求 ID 至少提供一项，建议同时提供。可选列包括 `cache_write_tokens`、`cost_usd` 和 `project`。项目、模型和费用不齐全时仅使用已有字段。
+
+```csv
+session_id,request_id,usage_time,model,input_tokens,cached_tokens,output_tokens,credits
+example-session,example-request,2026-12-01T08:00:00+08:00,example-model,1000,800,120,0.128
+```
+
+「模型与平台 → 模型定价明细」列出匹配的模型标识和价格来源。缺价时可直接进入补价界面。WorkBuddy 的混元免费档保留实际积分，API 参考价只去掉明确的免费档后缀，优先使用原厂同型号目录。缺少直报价格时使用 [OpenRouter 的同名模型](https://openrouter.ai/zh-CN/tencent/hy4.1-flash) 参考价。没有同名型号或单价分项时保留未定价标识。上游为 Cherry Studio 上报的人民币金额按首次入账时的本机汇率折算成美元，单条明细同时保留人民币原值与该汇率。
 
 ### 国内客户端插件
 
