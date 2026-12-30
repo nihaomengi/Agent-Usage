@@ -358,7 +358,7 @@ class Sources(Fixture):
     def test_mcp_query_privacy_and_resources(self):
         self.add(sample())
         view(self.db)
-        self.assertEqual(len(mcp.tools()), 6)
+        self.assertEqual(len(mcp.tools()), 7)
         trend, _ = mcp.call(self.db, "agent_usage_trend", query())
         self.assertEqual(len(trend["trend"]), 24)
         self.assertEqual(trend["trend"][12]["tokens"], 120)

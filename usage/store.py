@@ -18,6 +18,8 @@ create table if not exists calls(
  writing integer, out integer, reason integer, reported integer, latency integer, status text, quality text,
  primary key(agent,provider,uid));
 create index if not exists byday on calls(day);
+create table if not exists wb_points(uid text,agent text,provider text,microcredits integer,
+ primary key(agent,provider,uid));
 create table if not exists scanned(path text primary key, size integer, modified integer, issues integer);
 create table if not exists preferences(k text primary key, v text);
 create table if not exists snapshots(name text primary key, payload text);
@@ -154,7 +156,12 @@ def normalize(r):
             "cached_input_tokens",
             u.get(
                 "cache_read_input_tokens",
-                ci.get("cached_tokens", u.get("cachedContentTokenCount", 0)),
+                ci.get(
+                    "cached_tokens",
+                    u.get(
+                        "prompt_cache_hit_tokens", u.get("cachedContentTokenCount", 0)
+                    ),
+                ),
             ),
         )
     )
@@ -227,10 +234,20 @@ def insert(db, rows):
     added = 0
     for r in rows:
         event = normalize(r)
+        # WorkBuddy 积分与货币分账。使用百万分之一积分整数，显式零和缺失值分开。
+        credit = (
+            None
+            if r.get("wb_credit") is None or event[1] != "WorkBuddy"
+            else int((number(r["wb_credit"], 10**7) * 1_000_000).to_integral_value())
+        )
         cur = db.execute(
             "insert or ignore into calls values(" + ",".join(["?"] * 20) + ")", event
         )
         if cur.rowcount:
+            if credit is not None:
+                db.execute(
+                    "insert into wb_points values(?,?,?,?)", (*event[:3], credit)
+                )
             added += 1
         else:
             old = db.execute(

@@ -12,6 +12,7 @@ from .quotas import balances
 WIDGET = "ui://agent-usage/overview.html"
 MIME = "text/html;profile=mcp-app"
 LABELS = {
+    "prices": "按模型 ID 或中文厂商名搜索已保存的报价，每百万 Token 的输入、缓存读、缓存写和输出单价",
     "summary": "汇总用量、缓存、已上报费用与估算费用",
     "table": "按模型、项目、Agent、平台、角色、模式或会话列出排名和用量表格",
     "trend": "每日用量，单日按小时统计",
@@ -47,6 +48,19 @@ def tools():
             },
             **{k: {"type": "string"} for k in ("agent", "model", "provider")},
         }
+        if suffix == "prices":
+            fields = {
+                "q": {
+                    "type": "string",
+                    "description": "例如 千问、智谱、豆包、deepseek-flash",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "default": 0,
+                },
+            }
         if suffix == "quota":
             fields = {
                 "model": {
@@ -112,6 +126,7 @@ def compact(row):
         records=row["requests"],
         reported_usd=row["reported"] / 1e9,
         estimated_usd=row["estimated"] / 1e9,
+        workbuddy_credits=row["credits"],
         priced_subtotal_usd=row["usd"],
         unpriced_tokens=row["unknown"],
         errors=row["failures"],
@@ -140,6 +155,18 @@ def call(db, name, args):
         ):
             raise ValueError("参数类型不正确")
     suffix = name.removeprefix("agent_usage_")
+    if suffix == "prices":
+        from .prices import Book
+        from .store import preferences
+
+        data = Book(db).search(args)
+        data.update(
+            unit="USD / 1M Token",
+            fx_cny=preferences(db)["fx"],
+            order=["输入", "缓存读", "缓存写", "输出"],
+            note="tiers 按单次输入超过的阈值计价。空值代表未提供价格。",
+        )
+        return data, json.dumps(data, ensure_ascii=False)
     if suffix == "quota":
         records = balances(db)["items"]
         for k in ("provider", "model"):
@@ -231,6 +258,8 @@ def call(db, name, args):
                     "price_day",
                     "price_tier",
                     "unit_price",
+                    "price_model",
+                    "credits",
                 )
             }
             for r in details(db, {**q, "limit": cap})["items"]
@@ -268,13 +297,13 @@ def call(db, name, args):
     if suffix in ("table", "dashboard"):
         lines = [
             f"{start} — {end} · {data['summary']['tokens']:,} Token",
-            f"| {ALIASES[dim]} | Token | 会话 | 上报 $ | 估算 $ | 未计价 Token |",
-            "|--|--:|--:|--:|--:|--:|",
+            f"| {ALIASES[dim]} | Token | 会话 | 上报 $ | 估算 $ | WorkBuddy 积分 | 未计价 Token |",
+            "|--|--:|--:|--:|--:|--:|--:|",
         ]
         for r in data["rows"]:
             title = r["label"].replace("|", "／").replace("\n", " ")
             lines.append(
-                f"| {title} | {r['tokens']:,} | {r['sessions']} | {r['reported_usd']:.5f} | {r['estimated_usd']:.5f} | {r['unpriced_tokens']:,} |"
+                f"| {title} | {r['tokens']:,} | {r['sessions']} | {r['reported_usd']:.5f} | {r['estimated_usd']:.5f} | {r['workbuddy_credits'] if r['workbuddy_credits'] is not None else '—'} | {r['unpriced_tokens']:,} |"
             )
         text = "\n".join([*lines, data["note"]])
     return data, text

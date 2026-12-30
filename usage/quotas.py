@@ -12,7 +12,10 @@ from decimal import Decimal
 from .store import config, number, field, timestamp, preferences, price
 from .prices import Book, TIER
 
+from . import cn_quota
+
 MANDATORY = {
+    **cn_quota.ENDPOINTS,
     "openrouter": (
         "OpenRouter",
         "https://openrouter.ai/api/v1/credits",
@@ -137,6 +140,8 @@ def dig(obj, key):
 
 
 def query(kind, name, key, custom=None, fetch=get):
+    if kind in cn_quota.ENDPOINTS:
+        return cn_quota.query(kind, key, fetch)
     instant = dt.datetime.now(dt.timezone.utc)
     now = int(instant.timestamp())
     params = dict(at=now, name=name, kind="balance", unit="USD", note="供应商查询")
@@ -184,6 +189,7 @@ def query(kind, name, key, custom=None, fetch=get):
             {
                 **params,
                 "name": name + " · " + a["currency"],
+                "source": "DeepSeek",
                 "unit": a["currency"],
                 "remaining": a["total_balance"],
                 "note": "充值 "
@@ -212,14 +218,32 @@ def connections():
         yield k, name, var, conf
 
 
-def refresh(db):
+def refresh(db, only=None, temporary=None):
     from .google_usage import refresh as refresh_google
 
-    errors = refresh_google(db)
+    # 单次密钥仅用于指定的国内平台，不允许自定义目的地或本地命令。
+    if only is not None and only not in cn_quota.TIPS:
+        raise ValueError("不支持此查询来源")
+    if temporary is not None:
+        if (
+            not only
+            or only == "tokenhub"
+            or not isinstance(temporary, str)
+            or not temporary.strip()
+            or len(temporary) > 8192
+            or any(c.isspace() for c in temporary)
+        ):
+            raise ValueError("请检查本次查询的密钥格式")
+    errors = [] if only else refresh_google(db)
     for k, name, var, conf in connections():
-        key = os.getenv(var)
-        if not key:
+        if only and k != only:
             continue
+        key = temporary if temporary is not None else os.getenv(var)
+        if not key:
+            if only:
+                errors.append(name + " · 未配置查询凭据")
+            continue
+        state = "已连接"
         try:
             records = query(k, name, key, conf)
             if not records:
@@ -228,6 +252,7 @@ def refresh(db):
                 for rec in records:
                     snapshot(db, rec)
         except Exception as e:
+            state = "查询失败"
             # 外部响应和 URL 可能携带敏感字段，界面仅显示分类后的错误。
             code = (
                 "HTTP " + str(e.code)
@@ -235,6 +260,12 @@ def refresh(db):
                 else "网络或返回格式异常"
             )
             errors.append(name + " · " + code + "，保留上次数据")
+        if k in cn_quota.TIPS:
+            with db:
+                db.execute(
+                    "insert or replace into source_status values(?,?,?)",
+                    (k, int(time.time()), state),
+                )
     return errors
 
 
@@ -279,11 +310,26 @@ def balances(db):
                 note="已计价部分 · 含估算" + (" · 含未定价记录" if missing else ""),
             ),
         )
+    states = {r["k"]: r["status"] for r in db.execute("select * from source_status")}
     return {
         "items": result,
         "providers": google_providers(db)
         + [
-            {"name": n, "variable": var, "connected": bool(os.getenv(var))}
-            for _, n, var, _ in connections()
+            {
+                "name": n,
+                "variable": var,
+                "connected": bool(os.getenv(var)),
+                **(
+                    {
+                        "id": k,
+                        "hint": cn_quota.TIPS[k],
+                        "host": urllib.parse.urlsplit(MANDATORY[k][1]).hostname,
+                        "state": states.get(k, ""),
+                    }
+                    if k in cn_quota.TIPS
+                    else {}
+                ),
+            }
+            for k, n, var, _ in connections()
         ],
     }

@@ -48,6 +48,8 @@ def event(
         "input_tokens",
         "output_tokens",
         "prompt_tokens",
+        "prompt_cache_hit_tokens",
+        "prompt_cache_miss_tokens",
         "completion_tokens",
         "cached_input_tokens",
         "cache_read_input_tokens",

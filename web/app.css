@@ -1305,3 +1305,51 @@ body:has(dialog[open]) {
 .quota-card .pill {
   flex-shrink: 0;
 }
+
+/* 国内平台查询和模型筛选在窄窗口下依次折行，固定按钮宽度以保留说明文字。 */
+.cnGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  margin: 14px 0;
+}
+.cnService {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  border-radius: 17px;
+  padding: 16px;
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+.cnService small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.cnService button {
+  flex: none;
+  color: var(--blue);
+}
+.cnPicks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 16px 0;
+}
+.cnPicks button {
+  font-size: 12px;
+  height: 30px;
+  border-radius: 16px;
+}
+.cnMoney {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  margin-top: 3px;
+  color: var(--dim);
+}
+#quotaCards {
+  scroll-margin-top: 92px;
+}

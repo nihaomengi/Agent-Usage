@@ -216,6 +216,63 @@ def unpack(blob):
     return json.loads(zlib.decompress(blob))
 
 
+# 同一个模型在不同国内网关的价格可能不同，优先精确平台。只有明确的模型系列才能兜底。
+CN_VENDORS = {
+    "腾讯": ("tencent", "tencent-tokenhub"),
+    "腾讯云": ("tencent-tokenhub", "tencent"),
+    "混元": ("tencent", "tencent-tokenhub"),
+    "tokenhub": ("tencent-tokenhub",),
+    "百炼": ("alibaba-cn", "dashscope"),
+    "阿里云": ("alibaba-cn", "dashscope"),
+    "通义千问": ("alibaba-cn", "dashscope"),
+    "dashscope": ("alibaba-cn",),
+    "智谱": ("zhipuai", "bigmodel"),
+    "zhipu": ("zhipuai", "bigmodel"),
+    "月之暗面": ("moonshotai-cn", "moonshot"),
+    "kimi": ("moonshotai-cn", "moonshot"),
+    "火山引擎": ("volcengine",),
+    "豆包": ("volcengine",),
+    "火山方舟": ("volcengine",),
+    "深度求索": ("deepseek",),
+    "deepseek-account": ("deepseek",),
+    "硅基流动": ("siliconflow-cn",),
+    "阶跃星辰": ("stepfun",),
+    "小米": ("xiaomi",),
+    "百度": ("baidu", "qianfan"),
+    "千帆": ("qianfan",),
+    "稀宇科技": ("minimax-cn",),
+}
+CN_SERIES = {
+    "qwen": ("alibaba-cn", "dashscope"),
+    "glm-": ("zhipuai", "bigmodel"),
+    "kimi-": ("moonshotai-cn", "moonshot"),
+    "moonshot-": ("moonshotai-cn", "moonshot"),
+    "hunyuan-": ("tencent", "tencent-tokenhub"),
+    "hy3": ("tencent",),
+    "hy4": ("tencent", "tencent-tokenhub"),
+    "doubao-": ("volcengine",),
+    "mimo-": ("xiaomi",),
+    "deepseek-": ("deepseek",),
+    "minimax-": ("minimax-cn", "minimax"),
+    "step-": ("stepfun", "stepfun-ai"),
+    "ernie-": ("baidu", "qianfan"),
+}
+SEARCH_CN = {
+    **{k: v[0] + "/" for k, v in CN_VENDORS.items() if not k.isascii()},
+    "千问": "qwen",
+    "通义": "qwen",
+    "通义千问": "qwen",
+    "智谱": "glm-",
+    "豆包": "doubao-",
+    "混元": "tencent/hy",
+    "月之暗面": "kimi-",
+    "深度求索": "deepseek",
+    "小米": "mimo-",
+    "文心": "ernie-",
+    "阶跃": "step-",
+}
+
+
 def choices(model, provider):
     """优先匹配供应商和模型组合。仅为已知系列移除快照日期和推理档位后缀。"""
     name = model.lower().removeprefix("models/")
@@ -246,7 +303,14 @@ def choices(model, provider):
             yield m
         if vendor:
             yield vendor + "/" + m
+        for code in CN_VENDORS.get(vendor, ()):
+            yield code + "/" + m
         yield m
+        for prefix, codes in CN_SERIES.items():
+            if m.startswith(prefix):
+                for code in codes:
+                    yield code + "/" + m
+                break
         if m.startswith(("gpt-", "o1-", "o3-", "o4-")):
             yield "openai/" + m
         if m.startswith("claude"):
@@ -271,6 +335,7 @@ class Book:
         self.start = min((days[0] for days in self.days.values() if days), default="")
         self.cache = {}
         self.resolved = {}
+        self.matched = {}
 
     def version(self, source, day):
         days = self.days[source]
@@ -301,6 +366,7 @@ class Book:
             *choices(model, provider),
         ):
             if name in self.overrides:
+                self.matched[model, provider, day, high] = name
                 return self.overrides[name], "手动", "", False
         if day and day < self.start:
             for name in choices(model, provider):
@@ -315,6 +381,7 @@ class Book:
             for src in sources:
                 date, items = self.version(src, day)
                 if n in items:
+                    self.matched[model, provider, day, high] = n
                     base, tiers = items[n]
                     threshold = next(
                         (k for k in THRESHOLDS if high >= k and str(k) in tiers), 0
@@ -341,6 +408,7 @@ class Book:
 
     def search(self, q):
         term = q.get("q", "").strip().lower()
+        term = SEARCH_CN.get(term, term)
         matches = {}
         for src in ("OpenRouter", "LiteLLM", "models.dev"):
             date, items = self.version(src, "")
@@ -367,8 +435,15 @@ class Book:
         for k, v in self.overrides.items():
             if term in k.lower():
                 matches[k] = dict(model=k, price=v, source="手动")
+        # 中文搜索优先展示国内官方目录。子串匹配的路由报价仍可翻页查看。
+        priority = tuple(code + "/" for group in CN_SERIES.values() for code in group)
         keys = sorted(
-            matches, key=lambda k: (not k.startswith(term or "gemini/gemini-"), k)
+            matches,
+            key=lambda k: (
+                not k.startswith(term or "gemini/gemini-"),
+                bool(term) and not k.startswith(priority),
+                k,
+            ),
         )
         offset = max(0, int(q.get("offset", 0)))
         return {

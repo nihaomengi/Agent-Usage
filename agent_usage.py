@@ -29,7 +29,12 @@ def main():
     )
     for flag in ("agent", "provider", "session-id", "project", "model"):
         cap.add_argument("--" + flag, default="")
-    for name in ("scan", "quota", "mcp", "config", "bundle"):
+    from usage.cn_quota import TIPS
+
+    cmd.add_parser("quota", help="查询已配置的额度").add_argument(
+        "--provider", choices=tuple(TIPS), help="只刷新选定的国内平台，不查询其他账号"
+    )
+    for name in ("scan", "mcp", "config", "bundle"):
         cmd.add_parser(name)
     cmd.add_parser("import").add_argument("file", type=Path)
     query = cmd.add_parser("report")
@@ -86,7 +91,18 @@ def main():
         else:
             view(db)
             if args.command == "quota":
-                result = {"errors": quotas.refresh(db), **quotas.balances(db)}
+                result = {
+                    "errors": quotas.refresh(db, args.provider),
+                    **quotas.balances(db),
+                }
+                if args.provider:
+                    name = quotas.MANDATORY[args.provider][0]
+                    result["items"] = [
+                        x for x in result["items"] if x.get("source") == name
+                    ]
+                    result["providers"] = [
+                        x for x in result["providers"] if x.get("id") == args.provider
+                    ]
             else:
                 data = report.report(
                     db, {"from": args.since, "to": args.to, "dimension": args.dimension}

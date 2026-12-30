@@ -24,6 +24,8 @@ FIELDS = (
     "cost_write",
     "cost_out",
     "priced",
+    "credits",
+    "credit_records",
 )
 CLASSES = ("cost_in", "cost_read", "cost_write", "cost_out")
 SESSION = "agent||char(31)||provider||char(31)||sid"
@@ -79,6 +81,7 @@ def fold(a, r):
 
 
 def finish(a, key=""):
+    a["credits"] = a["credits"] / 1e6 if a["credit_records"] else None
     a["key"] = key
     a["sessions"] = len(a.pop("seen"))
     a["modelCount"] = len(a.pop("models"))
@@ -104,8 +107,9 @@ def report(db, q):
     sql = f"""select {period} bucket,day,{TIER} high,agent,provider,project,model,role,mode,sid,
     min(stamp) first,max(stamp) last,count(*) requests,sum(status in ('error','failed')) failures,
     coalesce(sum(latency),0) latency,count(latency) timed,sum(inp) inp,sum(cache) cache,
-    sum(writing) writing,sum(out) out,sum(reason) reason,sum(reported) reported
-    from events where {cond} group by bucket,day,high,agent,provider,project,model,role,mode,sid,reported is null"""
+    sum(writing) writing,sum(out) out,sum(reason) reason,sum(reported) reported,
+    coalesce(sum(microcredits),0) credits,count(microcredits) credit_records
+    from events left join wb_points using(agent,provider,uid) where {cond} group by bucket,day,high,agent,provider,project,model,role,mode,sid,reported is null"""
     full = empty()
     tables = {k: defaultdict(empty) for k in DIMS}
     buckets = defaultdict(empty)
@@ -193,7 +197,7 @@ def details(db, q):
     rates = Book(db)
     rows = []
     for event in db.execute(
-        f"select * from events where {cond} order by stamp desc,uid desc limit ? offset ?",
+        f"select events.*,microcredits/1000000.0 credits from events left join wb_points using(agent,provider,uid) where {cond} order by stamp desc,uid desc limit ? offset ?",
         [*args, limit + 1, offset],
     ):
         entry = dict(event)
@@ -208,6 +212,15 @@ def details(db, q):
             entry["model"], entry["provider"], entry["day"], input_band(entry["inp"])
         )
         entry.update(
+            price_model=rates.matched.get(
+                (
+                    entry["model"],
+                    entry["provider"],
+                    entry["day"],
+                    input_band(entry["inp"]),
+                ),
+                entry["model"],
+            ),
             price_source=src if entry["reported"] is None else "数据源上报",
             price_day=day,
             price_tier=tier,

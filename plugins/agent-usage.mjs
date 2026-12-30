@@ -18,7 +18,7 @@ export function event(
   const raw =
     response.usage ?? response.usageMetadata ?? response.usage_metadata ?? {};
   const allowed =
-    "input_tokens output_tokens prompt_tokens completion_tokens cached_input_tokens cache_read_input_tokens cache_creation_input_tokens cache_write_input_tokens reasoning_output_tokens total_tokens promptTokenCount cachedContentTokenCount toolUsePromptTokenCount thoughtsTokenCount candidatesTokenCount totalTokenCount prompt_token_count cached_content_token_count tool_use_prompt_token_count thoughts_token_count candidates_token_count total_token_count thinking_tokens cache_read_tokens".split(
+    "input_tokens output_tokens prompt_tokens prompt_cache_hit_tokens prompt_cache_miss_tokens completion_tokens cached_input_tokens cache_read_input_tokens cache_creation_input_tokens cache_write_input_tokens reasoning_output_tokens total_tokens promptTokenCount cachedContentTokenCount toolUsePromptTokenCount thoughtsTokenCount candidatesTokenCount totalTokenCount prompt_token_count cached_content_token_count tool_use_prompt_token_count thoughts_token_count candidates_token_count total_token_count thinking_tokens cache_read_tokens".split(
       " ",
     );
   const usage = Object.fromEntries(

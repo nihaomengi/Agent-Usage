@@ -45,7 +45,7 @@ def files(kind, root):
 
 def lines(f):
     with f.open("rb") as src:
-        if f.suffix == ".zst":
+        if f.suffix in (".zst", ".zstd"):
             import zstandard
 
             with zstandard.ZstdDecompressor().stream_reader(
@@ -91,6 +91,11 @@ def last_limits(db, paths):
 
 
 def parse(kind, f, stats, limits):
+    from . import cn_agents
+
+    if kind in cn_agents.NAMES:
+        yield from cn_agents.parse(kind, f, stats, limits, lines)
+        return
     if kind not in ("gemini", "claude", "openclaw", "codex"):
         yield from extra_parse(kind, f, stats, limits)
         return

@@ -576,6 +576,7 @@ const cols = {
   tokens: "Token 总量",
   hit: "缓存命中",
   usd: "费用",
+  credits: "WorkBuddy 积分",
   share: "费用占比",
   last: "最后使用",
 };
@@ -615,6 +616,7 @@ function drawTable() {
   state.pageNo = Math.max(0, Math.min(state.pageNo, pages - 1));
   const start = state.pageNo * per;
   const headers = Object.keys(cols)
+    .filter((k) => k !== "credits" || doc.summary.credit_records > 0)
     .filter((k) => k !== "sessions" || dim !== "session")
     .filter(
       (k) => k !== "last" || dim === "session" || state.page === "project",
@@ -631,6 +633,7 @@ function drawTable() {
             sessions: n(r.sessions),
             tokens: `<span title="${n(r.tokens)}">${compact(r.tokens)}</span>`,
             hit: pct(r.hit),
+            credits: r.credits == null ? "—" : n(r.credits),
             usd: `<strong title="${money(r.usd, true)}">${cost(r)}</strong>`,
             share: `<div class="share">${meter(pctg, findColor(r.key))}<span>${doc.summary.usd ? pct(pctg) : "—"}</span></div>`,
             last: dateTime(r.last),
@@ -881,10 +884,21 @@ function quotaPage() {
       ? `<div class="notice">${esc(info.errors.join(" / "))}</div>`
       : "") +
     `<section class="card"><div class="cardhead flexible"><h2>模型与额度窗口</h2><div class="controls">
-  ${select("quotaType", { all: "全部来源", "Gemini CLI": "Gemini CLI", Antigravity: "Antigravity", other: "其他账户" }, quotaType, "筛选额度来源")}
+  ${select("quotaType", { all: "全部来源", ...Object.fromEntries([...new Set(["Gemini CLI", "Antigravity", "WorkBuddy", ...quotas.items.map((q) => q.source).filter(Boolean)])].map((k) => [k, k])), other: "其他账户" }, quotaType, "筛选额度来源")}
   <input id="quotaSearch" type="search" value="${esc(quotaSearch)}" aria-label="搜索额度" placeholder="搜索模型或额度组"></div></div>
   <small>相同额度池只展示一次。重置时间使用本机时区，已过期的快照需要重新查询。</small></section>
-  <div id="quotaCards" class="grid2">${quotaCards()}</div>
+  <div class="card cnArea"><div class="cardhead"><h2>国内平台查询</h2>${btn("nav", "接入本机 Agent", "", "link", "source")}</div>
+ <div class="cnGrid">${quotas.providers
+   .filter((p) => p.id)
+   .map(
+     (
+       p,
+     ) => `<div class="cnService"><div><strong>${esc(p.name)}</strong><small>${esc(p.hint)}</small>${p.state === "查询失败" ? '<small class="pill warn">上次查询失败，保留历史记录</small>' : ""}</div>
+ ${btn("cnQuery", p.connected ? "查询" : p.host ? "单次查询" : "配置", (p.host ? "查询" : "配置") + p.name, "box", p.id)}</div>`,
+   )
+   .join("")}</div>
+ <small>单次查询使用本次提供的凭据。只保存余额或套餐快照，积分与现金分开统计。</small></div>
+ <div id="quotaCards" class="grid2">${quotaCards()}</div>
   <section class="card"><div class="cardhead"><h2>供应商查询</h2>${btn("nav", "设置月度预算", "", "link", "settings")}</div><div id="providerLines">${providerRows()}</div>
   <p class="sub">Antigravity 需登录官方 agy CLI。Gemini CLI 使用 Code Assist 项目和 OAuth 访问令牌。完成设置后点击「查询账户」。可在接入中心导入官方 JSON，或用状态行采集额度。套餐共享额度无法拆成独立模型余额。</p></section>`
   );
@@ -902,6 +916,7 @@ setInterval(() => {
 }, 1000);
 function providerRows() {
   return quotas.providers
+    .filter((p) => !p.id)
     .map(
       (p) =>
         `<div class="item"><div><b>${esc(p.name)}</b><small>${esc(p.variable)}</small></div><span class="pill ${p.connected ? (["查询失败", "待登录"].includes(p.state) ? "warn" : "ok") : ""}">${p.connected ? p.state || "已配置" : "未配置"}</span></div>`,
@@ -922,8 +937,24 @@ function sourcePage() {
     roo: "Roo Code",
     kilo: "Kilo Code",
     inbox: "第三方导入 / Cursor CSV",
+    dsh: "DeepSeek Harness",
+    workbuddy: "WorkBuddy",
+    codebuddy: "CodeBuddy",
+    qwen: "Qwen Code",
+    kimi: "Kimi CLI",
+    kimi_code: "Kimi Code",
   };
-  return `<div class="grid2"><section class="card"><div class="cardhead"><h2>本机数据源</h2>${btn("refresh", "立即扫描", "", "link")}</div>${info.sources.map((s) => `<div class="item"><div><b>${names[s.source]}</b><small>${s.bridge ? "Codex Usage 只读账本 + 额度快照" : s.exists ? (s.index ? "索引 " + n(s.index.sessions) + " 个会话 · " : "") + n(s.files) + " 个日志文件 · 本轮新增 " + n(s.added) : "未发现本地日志目录"}${s.issues ? " · " + n(s.issues) + " 项异常" : ""}</small></div><span class="pill ${s.issues ? "warn" : s.exists || s.bridge ? "ok" : ""}">${s.bridge ? "已连接" : s.exists ? "本机采集" : "未接入"}</span></div>`).join("") || "正在扫描…"}<p class="sub">每 2 分钟检查本机变化。Antigravity 桌面索引只统计会话和步骤。Token 通过状态行、最终用量或 SDK 采集。</p></section>
+  const active = info.sources.filter(
+    (s) =>
+      s.files > 0 &&
+      ["dsh", "workbuddy", "codebuddy", "kimi", "kimi_code", "qwen"].includes(
+        s.source,
+      ),
+  );
+  return `<section class="card"><div class="cardhead"><h2>国内 Agent</h2>${btn("nav", "查余额与套餐", "", "link", "quota")}</div>
+  <div class="cnGrid">${active.map((s) => `<div class="cnService"><div><strong>${esc(names[s.source])}</strong><small>${n(s.files)} 个会话文件 · 全部历史</small></div>${btn("cnAgent", "查用量", "查" + names[s.source] + "用量", "box", names[s.source])}</div>`).join("")}</div>
+  <small>支持 DeepSeek Harness、WorkBuddy、CodeBuddy、Qwen Code 与 Kimi 会话。TRAE、Cherry Studio 等可通过 MCP 查询账本，计量需要本地导出或 API 上报。WorkBuddy 积分与模型 API 参考费用不相加。</small></section>
+  <div class="grid2"><section class="card"><div class="cardhead"><h2>本机数据源</h2>${btn("refresh", "立即扫描", "", "link")}</div>${info.sources.map((s) => `<div class="item"><div><b>${names[s.source]}</b><small>${s.bridge ? "Codex Usage 只读账本 + 额度快照" : s.exists ? (s.index ? "索引 " + n(s.index.sessions) + " 个会话 · " : "") + n(s.files) + " 个日志文件 · 本轮新增 " + n(s.added) : "未发现本地日志目录"}${s.issues ? " · " + n(s.issues) + " 项异常" : ""}</small></div><span class="pill ${s.issues ? "warn" : s.exists || s.bridge ? "ok" : ""}">${s.bridge ? "已连接" : s.exists ? "本机采集" : "未接入"}</span></div>`).join("") || "正在扫描…"}<p class="sub">每 2 分钟检查本机变化。Antigravity 桌面索引只统计会话和步骤。Token 通过状态行、最终用量或 SDK 采集。</p></section>
  <section class="card"><div class="cardhead"><h2>接入 Agent 插件</h2>${btn("copy", icon("copy") + "复制配置", "", "link")}</div>${select("client", Object.fromEntries(Object.keys(info.plugin).map((k) => [k, k])), state.plugin, "选择客户端")}<pre id="snippet">${esc(info.plugin[state.plugin])}</pre><small>将配置合并到对应客户端的 MCP 设置中。重载客户端后，试试「用 agent_usage_dashboard 展示本周模型费用」。插件查询账本，采集另由日志或上报接口完成。</small></section></div>
  <section class="card"><div class="cardhead"><h2>第三方 API 与自建 Agent</h2>${btn("import", icon("plus") + "导入 JSON / JSONL", "", "primary")}<input id="upload" type="file" accept=".json,.jsonl"></div>
  <p>使用 Python 或 JavaScript 采集插件，也可通过本机 HTTP 接口上报用量。请求头使用 Bearer 写入令牌。只提交计量信息，勿包含对话正文、密钥或用户身份信息。</p>
@@ -941,6 +972,7 @@ function settings() {
  <div class="pair">${["普通输入", "缓存读取", "缓存写入", "输出"].map((k, i) => input(k, "price" + i, "")).join("")}</div><div class="controls">${btn("savePrice", "保存单价", "", "primary")}${btn("resetPrice", "移除覆盖", "", "box")}</div></section></div>
  <section class="card tablecard"><div class="cardhead flexible"><h2>模型价格表</h2><div class="controls">
  <input id="priceSearch" type="search" aria-label="搜索模型单价" placeholder="搜索平台或模型" value="${esc(quoteTerm)}">${btn("syncPrices", "立即更新", "", "box")}</div></div>
+ <div class="cnPicks">${["深度求索", "千问", "月之暗面", "智谱", "豆包", "混元", "MiniMax", "小米", "阶跃", "硅基流动"].map((k) => btn("cnPrice", k, "查找" + k + "模型价格", "box", k)).join("")}</div>
  <div class="priceSources">${info.price_status
    .map(
      (
@@ -949,7 +981,7 @@ function settings() {
  <small>${p.success ? "最近成功 " + dateTime(p.success) : "每天自动检查"}${p.error ? " · " + esc(p.error) : ""}</small></div>`,
    )
    .join("")}</div>
- <p class="sub">单位为美元 / 百万 Token。点击行编辑单价。上报费用优先，其次为手工单价、网站快照和内置参考价。缺价保留为空，网络中断时继续使用已保存的报价。</p>
+ <p class="sub">单价按百万 Token 显示。主数值为美元，下方是按当前汇率折算的人民币。点击行编辑美元单价。上报费用优先，其次为手工单价、网站快照和内置参考价。缺价保留为空，网络中断时继续使用已保存的报价。</p>
  <div id="quoteList" aria-live="polite"></div></section>`;
 }
 let quoteTerm = "",
@@ -964,7 +996,13 @@ async function refreshPrices() {
     );
   if (seq !== quoteSeq || !$("quoteList")) return;
   quotePage = result.items;
-  const cells = (row) => row.map((x) => `<td>${esc(x ?? "—")}</td>`).join("");
+  const cells = (row) =>
+    row
+      .map(
+        (x) =>
+          `<td>${esc(x ?? "—")}${x == null ? "" : `<small class="cnMoney">¥${Number((x * info.prefs.fx).toFixed(6))}</small>`}</td>`,
+      )
+      .join("");
   $("quoteList").innerHTML =
     `<div class="hscroll"><table><thead><tr><th>模型名称</th><th>普通输入</th><th>缓存读取</th><th>缓存写入</th><th>输出</th><th>来源 / 版本</th></tr></thead><tbody>${quotePage
       .map(
@@ -1076,6 +1114,14 @@ async function showDetail() {
          money(r.reported / 1e9, true) + " · " + n(r.priced) + " 条",
        ],
        ["本地估算", money(r.estimated / 1e9, true)],
+       ...(r.credits != null
+         ? [
+             [
+               "WorkBuddy 积分",
+               n(r.credits) + " · " + n(r.credit_records) + " 条",
+             ],
+           ]
+         : []),
        ["未定价 Token", n(r.unknown)],
        [
          "失败记录 / 平均延迟",
@@ -1094,6 +1140,9 @@ async function showDetail() {
     d.innerHTML = dtop() + empty("无法加载明细", e.message, false);
   }
 }
+$("pop").addEventListener("close", () => {
+  if ($("cnOnce")) $("cnOnce").value = "";
+});
 $("drawer").addEventListener("close", () => {
   drawerPath = [];
   drawerSeq++;
@@ -1116,6 +1165,12 @@ function promptRequest(t) {
         t.unknown && !t.usd ? "未计价" : money(t.usd, true),
       ],
       ["未计价 Token", n(t.unknown)],
+      ...(t.credits != null
+        ? [["WorkBuddy 积分", n(t.credits) + " · 不计入现金账单"]]
+        : []),
+      ...(t.price_model && t.price_model !== t.model && t.reported == null
+        ? [["匹配的报价", t.price_model]]
+        : []),
       [
         "计价来源",
         [
@@ -1223,6 +1278,7 @@ function download() {
         "估算 USD",
         "合计 USD",
         "合计 CNY",
+        "WorkBuddy 积分",
         "汇率",
         "未计价 Token",
         "平均延迟 ms",
@@ -1245,6 +1301,7 @@ function download() {
         r.estimated / 1e9,
         r.usd,
         r.usd * info.prefs.fx,
+        r.credits ?? "",
         info.prefs.fx,
         r.unknown,
         r.ms ?? "",
@@ -1313,6 +1370,66 @@ async function act(el) {
       resetTable();
       window.scrollTo(0, 0);
       break;
+    case "cnAgent":
+      state.page = "model";
+      state.dim = "model";
+      state.filter = { agent: v };
+      state.search = "";
+      period("all");
+      window.scrollTo(0, 0);
+      break;
+    case "cnPrice":
+      quoteTerm = v;
+      quoteOffset = 0;
+      $("priceSearch").value = v;
+      return refreshPrices();
+    case "cnQuery": {
+      const p = quotas.providers.find((x) => x.id === v);
+      const prompt = p.host
+        ? `<p>本次仅向 <b>${esc(p.host)}</b> 查询。凭据不写入账本或本地设置。请使用该平台对应的凭据。</p>
+         <label class="field">本次凭据<input id="cnOnce" type="password" autocomplete="off" spellcheck="false" placeholder="${p.connected ? "留空使用已配置的凭据" : "请输入此产品的专用密钥或令牌"}"></label>`
+        : `<p>在系统环境变量中设置已完成登录的 tccli 可执行文件绝对路径，重启工作台后查询。</p>`;
+      popup(
+        p.name,
+        `<p class="sub">${esc(p.hint)}</p>${prompt}<small>常用账户可设置专用环境变量</small><pre>${esc(p.variable)}</pre>
+       ${p.host || p.connected ? btn("cnSubmit", "查询并保存快照", "", "primary", v) : ""}<p class="sub" id="cnResult" role="status"></p>`,
+      );
+      return;
+    }
+    case "cnSubmit": {
+      const p = quotas.providers.find((x) => x.id === v);
+      const key = $("cnOnce")?.value.trim();
+      if (!key && !p.connected) {
+        $("cnResult").textContent = "需要对应平台的查询凭据。";
+        return;
+      }
+      el.disabled = true;
+      $("cnResult").textContent = "正在查询…";
+      if ($("cnOnce")) $("cnOnce").value = "";
+      try {
+        const response = await api("scan", {
+          provider: v,
+          ...(key ? { temporary_key: key } : {}),
+        });
+        if (response.errors.length) {
+          if (el.isConnected)
+            $("cnResult").textContent = response.errors.join(" / ");
+          return;
+        }
+        if (!el.isConnected || !$("pop").open) return;
+        $("pop").close();
+        quotaSearch = "";
+        quotaType = p.name;
+        await load(true);
+        $("quotaCards")?.scrollIntoView({ block: "start" });
+        toast("已更新 " + p.name);
+      } catch (err) {
+        if (el.isConnected) $("cnResult").textContent = err.message;
+      } finally {
+        el.disabled = false;
+      }
+      return;
+    }
     case "refresh": {
       el.disabled = true;
       el.querySelector("svg")?.classList.add("spin");

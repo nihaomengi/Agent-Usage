@@ -215,6 +215,11 @@ def ingest(db, body, meta=None):
     bills = []
     quotas = []
     for obj in rows:
+        if isinstance(obj, dict) and "quota_provider" in obj:
+            from .cn_quota import parse
+
+            quotas.extend(parse(obj["quota_provider"], obj["payload"], obj["at"]))
+            continue
         if isinstance(obj, dict) and (
             "buckets" in obj
             or "groups" in obj
@@ -237,10 +242,13 @@ def ingest(db, body, meta=None):
 
 
 def defaults():
+    from .cn_agents import roots
+
     folder = Path.home()
     appdata = Path(os.environ.get("APPDATA", folder / ".config"))
     extensions = appdata / "Code/User/globalStorage"
     return {
+        **roots(folder),
         "antigravity": folder / ".gemini/antigravity",
         "agy": folder / ".gemini/antigravity-cli",
         "opencode": folder / ".local/share/opencode",
@@ -261,6 +269,11 @@ def extra_sources():
 
 
 def extra_files(kind, root):
+    from .cn_agents import NAMES, files
+
+    if kind in NAMES:
+        yield from files(kind, root)
+        return
     if kind == "agy":
         kind = "antigravity"
     if kind == "antigravity":

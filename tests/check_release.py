@@ -34,6 +34,12 @@ def check(exe, root):
             "roo": False,
             "kilo": False,
             "inbox": False,
+            "dsh": False,
+            "qwen": False,
+            "workbuddy": False,
+            "codebuddy": False,
+            "kimi": False,
+            "kimi_code": False,
         }
     }
     (root / "config.json").write_text(json.dumps(config), "utf-8")
@@ -79,6 +85,15 @@ def check(exe, root):
         "mcpServers"
     ]["agent-usage"]
     assert Path(plug["command"]).resolve() == exe and plug["args"] == ["mcp"]
+    dsh = (root / "clients/deepseek-harness-mcp.yml").read_text("utf-8")
+    assert "@deepseek-ai/dsh-mcp-client" in dsh and "serverName: agent-usage" in dsh
+    for client in ("workbuddy-mcp", "qwen-settings", "kimi-mcp", "codebuddy-mcp"):
+        assert (
+            json.loads((root / "clients" / (client + ".json")).read_text("utf-8"))[
+                "mcpServers"
+            ]["agent-usage"]
+            == plug
+        )
     # 离线验收也要覆盖构建解释器依赖的 TLS 资源；联网验收单独运行 prices --force。
     import ssl
 
@@ -152,6 +167,27 @@ def check(exe, root):
             and api["summary"]["reported"] == 250000000
         )
         assert json.loads(get("api/quotas"))["items"][0]["remaining"] == 93
+        # 以模拟快照验证国内平台的 HTTP 导入、余额查询和单平台选择。严禁依赖操作者的凭据。
+        info = json.loads(get("api/quotas"))
+        assert len([item for item in info["providers"] if item.get("id")]) >= 7
+        record = {
+            "quota_provider": "mimo",
+            "at": 1781231000,
+            "payload": {
+                "quota": {"total_credits": 1000, "remaining_credits": 721},
+                "period": {"end_at": "2030-01-01 00:00:00"},
+            },
+        }
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/import",
+            data=json.dumps(record).encode(),
+            headers={"X-Agent-Usage": "dashboard", "Content-Type": "application/json"},
+        )
+        with client.open(req, timeout=5) as resp:
+            assert json.load(resp)["snapshots"] == 1
+        env.pop("AGENT_USAGE_MIMO_KEY", None)
+        result = json.loads(cmd("quota", "--provider", "mimo"))
+        assert len(result["items"]) == 1 and result["items"][0]["remaining"] == 721
         # 在另一天测试 Google 采集，不改变下方按固定日期核对的已知合计。
         assert (
             json.loads(get("api/prices?q=gemini-2.5-pro"))["items"][0]["tiers"][
@@ -233,9 +269,21 @@ def check(exe, root):
             )
             return [json.loads(x)["result"] for x in cmd("mcp", msgs=msgs).splitlines()]
 
+        price = exchange(
+            [
+                (
+                    "tools/call",
+                    {
+                        "name": "agent_usage_prices",
+                        "arguments": {"q": "gemini-2.5-pro"},
+                    },
+                )
+            ]
+        )
+        assert price[0]["structuredContent"]["items"][0]["price"][0] == "1.25"
         res = exchange(ops)
         assert (
-            len(res[1]["tools"]) == 6
+            len(res[1]["tools"]) == 7
             and "ui/initialize" in res[2]["contents"][0]["text"]
         )
         assert res[4]["structuredContent"]["summary"]["tokens"] == 80
@@ -258,7 +306,7 @@ def check(exe, root):
         )
         assert detail[-1]["structuredContent"]["items"][0]["model"] == "N"
         print(
-            "PASS packaged assets, Zstd, Node SDK, HTTP, matrix, quota, widget, six MCP tools and session drilldown"
+            "PASS packaged assets, Zstd, Node SDK, HTTP, matrix, quota, widget, seven MCP tools and session drilldown"
         )
     finally:
         if child.poll() is None:

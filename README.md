@@ -18,6 +18,53 @@
 - **动态排行** 按小时、天或月累计播放前十名，支持暂停、重播、拖动和 0.5 至 4 倍变速。右上角下载当前明细、透视表或逐帧排名 CSV。表格搜索只影响当前列表和它的导出。
 - **额度与账单** 显示数据来源、采样时间和已知的重置时间。超过重置时间的旧快照会标记过期。本机自然月预算和供应商账户独立于图表日期。
 
+## v1.2 国内模型、额度与 Agent
+
+### 查余额和套餐
+
+打开「额度与账单 → 国内平台查询」，选择一家平台。支持单次查询的平台会先显示官方目标域名，确认后使用对应产品的密钥或令牌查询。单次凭据只在本次请求中使用，程序不会将其保存到账本、搜索历史、前端存储或配置文件中。常用账户可设置下表中专用的环境变量，重启后点「查询账户」。同一产品切换账号时使用不同的 `AGENT_USAGE_HOME` 以隔离快照。接口失败会保留旧记录，超过窗口重置时间时当前值未知。
+
+| 平台 | 变量 | 可查信息 |
+| --- | --- | --- |
+| [DeepSeek](https://api-docs.deepseek.com/zh-cn/api/get-user-balance) | `AGENT_USAGE_DEEPSEEK_KEY` | 按币种列出余额，分充值和赠送金额 |
+| 月之暗面 Kimi API 国内站 | `AGENT_USAGE_MOONSHOT_KEY` | 可用人民币余额、现金和代金券。保留负余额 |
+| Kimi Code | `AGENT_USAGE_KIMI_CODE_KEY` | 需产品支持的访问令牌。主周期、短窗口、月度额度及重置时间，以接口实际提供的字段为准 |
+| [智谱 GLM Coding Plan](https://github.com/zai-org/zai-coding-plugins/blob/main/plugins/glm-plan-usage/skills/usage-query-skill/scripts/query-usage.mjs) | `AGENT_USAGE_GLM_KEY` | 国内站套餐已用与剩余百分比、工具调用、重置时间 |
+| MiniMax 国内 Coding Plan | `AGENT_USAGE_MINIMAX_KEY` | 按套餐接口中的模型和窗口展示剩余次数。旧版 coding_plan/remains 的 usage_count 按剩余量处理 |
+| [小米 MiMo Token Plan](https://mimo.mi.com/docs/zh-CN/api/asset/credits-get) | `AGENT_USAGE_MIMO_KEY` | 专用 tp- 密钥，查询周期积分及结束时间，UTC 转本地时间 |
+| [腾讯云 TokenHub](https://cloud.tencent.com/document/api/1823/140967) | `AGENT_USAGE_TCCLI` | 配置好腾讯云官方 tccli 后，设置其可执行文件绝对路径。仅读取个人套餐总积分与消耗、套餐到期和周期结束时间。可选 `AGENT_USAGE_TOKENHUB_PRODUCT` 取 personal 或 personal-hunyuan，`AGENT_USAGE_TOKENHUB_REGION` 默认 ap-guangzhou |
+
+命令行执行 `agent-usage.exe quota --provider deepseek` 只更新这一家。可选 `deepseek`、`moonshot`、`kimi_code`、`glm`、`minimax`、`mimo`、`tokenhub`。Kimi Code、GLM 和 MiniMax 的套餐查询接口可能随客户端或套餐变化。若上游只开放控制台，请使用本机快照和账单导入。百炼、火山方舟和硅基流动等平台可查已采集用量与参考单价，不能用请求记录反推账户余额。
+
+除 DeepSeek 采用通用余额格式外，上表套餐与月之暗面余额也支持手工导入。将供应商原始查询结果放入 `payload`，填写真实采样时刻 `at`，不要包含密钥或请求正文。以下为演示数据。
+
+```json
+{"quota_provider":"mimo","at":"2026-12-30T09:00:00+08:00","payload":{"period":{"end_at":"2027-01-01 00:00:00"},"quota":{"total_credits":1000,"used_credits":279,"remaining_credits":721}}}
+```
+
+### 查本机 Agent、模型和价格
+
+「接入中心 → 国内 Agent → 查用量」打开该 Agent 的全部历史，点击模型、项目或会话继续查看。WorkBuddy 积分按原值单列，支持排序、逐条查看、普通表格 CSV 导出和 MCP 查询。免费窗口的百分比来自最近一条有额度的用量记录。平台积分和按 API 报价折算的参考费用属于不同口径，不相加。缺价显示未定价，不把缺失单价当成免费。第三方网关的实际折扣、订阅抵扣和 DeepSeek 峰谷价可能影响实际账单。
+
+| 客户端 | 计量来源和约束 |
+| --- | --- |
+| DeepSeek Harness | `~/.dsh/sessions` 的多帧 `session*.jsonl.zstd`、`.zst` 或明文 JSONL。只处理有用量的最终 assistant/message，按回复记录实际供应商和模型。跳过早于分支创建时间的继承历史。 |
+| 腾讯 WorkBuddy 与 CodeBuddy | `~/.workbuddy/projects`、`~/.codebuddy/projects` 的兼容 JSONL。支持主会话和子 Agent。WorkBuddy 支持 rawUsage.credit 和 quota 快照。 |
+| Qwen Code | `~/.qwen/projects` 中有 usageMetadata 或 usage 的助手记录 |
+| Kimi CLI、Kimi Code | `~/.kimi/sessions` 和 `~/.kimi-code/sessions` 中的 wire.jsonl。兼容 StatusUpdate 及 usage.record，忽略整会话累计用量避免重复计数。 |
+
+在 `sources` 中分别设置 `dsh`、`workbuddy`、`codebuddy`、`qwen`、`kimi`、`kimi_code` 为目录路径或 false。价格搜索支持千问、豆包、智谱、混元、小米、月之暗面等中文关键词，单价下方按本机汇率展示人民币。前三个公开价目来源继续每日更新，明细显示实际匹配的报价标识。没有可用计量的客户端可使用 SDK、HTTP 或导出文件接入。
+
+### 国内客户端插件
+
+执行 `bundle` 或双击 `Setup-Plugins.cmd` 生成配置，按所需客户端合并。用户原有客户端设置保持不变。
+
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.zh.md) 使用 `deepseek-harness-mcp.yml`，在目标 profile 的 Cordis 配置中添加该插件项，需客户端支持官方 dsh-mcp-client。
+- [WorkBuddy](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) 使用 `workbuddy-mcp.json`，合并到 `~/.workbuddy/mcp.json`。CodeBuddy 使用 `codebuddy-mcp.json`。
+- [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/developers/tools/mcp-server/) 使用 `qwen-settings.json`，合并到 `~/.qwen/settings.json`。[Kimi Code](https://moonshotai.github.io/kimi-code/en/customization/mcp) 使用 `kimi-mcp.json`，合并到 `~/.kimi-code/mcp.json`。
+- TRAE、Cherry Studio、Qoder、iFlow CLI 提供标准 stdio 片段。仅支持表单的客户端应分别填入 command 和 args，实际能否加载由客户端版本决定。MCP 插件只查询本机账本，不会自动采集客户端的私有对话。
+- 可询问「查 WorkBuddy 近 30 天各模型用量和积分」「用 agent_usage_prices 查千问单价」「查智谱套餐最近的额度快照」。
+
 ## v1.1 额度与费用
 
 ### Gemini
@@ -66,10 +113,11 @@ agent-usage.exe prices --force
 
 从源代码使用时执行 `python agent_usage.py bundle`。仓库内的 `plugins/.mcp.json` 是 PATH 模板，Windows 安装建议用生成的配置。客户端在其他设备、容器或远程主机运行时，不能直接读取这台电脑的路径。
 
-插件提供六个只读工具。可直接问「用 Agent Usage 按模型列出最近 7 天的费用，再查花费最高的会话」。模型只在获得客户端授权后通过工具看到查询结果，返回的摘要可能进入该客户端的上下文。项目仅返回目录末级名和短标识，会话使用短编号。插件本身不会拦截客户端请求。请在工作台采集或由 SDK 上报，再使用插件查询。
+插件提供七个只读工具。可直接问「用 Agent Usage 按模型列出最近 7 天的费用，再查花费最高的会话」。模型只在获得客户端授权后通过工具看到查询结果，返回的摘要可能进入该客户端的上下文。项目仅返回目录末级名和短标识，会话使用短编号。插件本身不会拦截客户端请求。请在工作台采集或由 SDK 上报，再使用插件查询。
 
 | 工具 | 内容 |
 | --- | --- |
+| `agent_usage_prices` | 传入 `q` 按模型或中文厂商名查报价，`offset` 每次增加 50 翻页 |
 | `agent_usage_summary` | 合计、输入输出、缓存、推理、来源金额、错误与延迟 |
 | `agent_usage_table` | Markdown 排行及结构化数据，维度可选 `agent/provider/model/project/session/role/mode` |
 | `agent_usage_session` | 传入上述会话表中的短编号及相同日期范围，获取逐条明细 |

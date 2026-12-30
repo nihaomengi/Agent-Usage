@@ -14,6 +14,7 @@ import urllib.parse
 import webbrowser
 from . import VERSION
 from .store import (
+    field,
     home,
     database,
     view,
@@ -51,6 +52,29 @@ def plugin_config():
 
         statusline = shlex.join([cmd, *args[:-1], "agy-status"])
     return {
+        **{
+            client: json.dumps(
+                {"mcpServers": {"agent-usage": entry}}, indent=2, ensure_ascii=False
+            )
+            for client in [
+                "Qwen Code",
+                "Kimi Code",
+                "WorkBuddy",
+                "CodeBuddy",
+                "TRAE",
+                "Cherry Studio",
+                "Qoder",
+                "iFlow CLI",
+            ]
+        },
+        # Harness 原生通过 Cordis 加载 MCP，每台服务是一项插件配置。JSON 转义同时符合 YAML 双引号语法。
+        "DeepSeek Harness": (
+            "- id: mcp-agent-usage\n  name: '@deepseek-ai/dsh-mcp-client'\n  config:\n"
+            "    serverName: agent-usage\n    transport: stdio\n    command: "
+            + json.dumps(cmd, ensure_ascii=False)
+            + "\n    args: "
+            + json.dumps(args, ensure_ascii=False)
+        ),
         "Antigravity": json.dumps(
             {"mcpServers": {"agent-usage": entry}}, indent=2, ensure_ascii=False
         ),
@@ -114,6 +138,15 @@ def bundle():
         ("Antigravity", "antigravity-mcp_config.json"),
         ("Antigravity CLI · 状态行", "antigravity-settings.json"),
         ("Gemini CLI", "gemini-settings.json"),
+        ("DeepSeek Harness", "deepseek-harness-mcp.yml"),
+        ("Qwen Code", "qwen-settings.json"),
+        ("Kimi Code", "kimi-mcp.json"),
+        ("WorkBuddy", "workbuddy-mcp.json"),
+        ("CodeBuddy", "codebuddy-mcp.json"),
+        ("TRAE", "trae-mcp.json"),
+        ("Cherry Studio", "cherry-studio-mcp.json"),
+        ("Qoder", "qoder-mcp.json"),
+        ("iFlow CLI", "iflow-settings.json"),
         ("OpenCode", "opencode.json"),
         ("VS Code", "vscode.json"),
         ("CC Switch", "cc-switch.json"),
@@ -289,6 +322,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("请使用 4 MB 以内的 JSON")
             body = json.loads(self.rfile.read(size))
             if path == "/api/scan":
+                if "provider" in body:
+                    # 单平台刷新不触发其他账号请求，也不将表单密钥放入常驻状态。
+                    provider = field(body["provider"], 40)
+                    if not provider:
+                        raise ValueError("缺少查询来源")
+                    with contextlib.closing(database()) as db:
+                        return self.send(
+                            {"errors": refresh(db, provider, body.get("temporary_key"))}
+                        )
                 return self.send(self.server.update(bool(body.get("external"))))
         with contextlib.closing(database()) as db:
             if method == "GET":
