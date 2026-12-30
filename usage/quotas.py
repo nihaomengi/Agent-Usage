@@ -1,0 +1,265 @@
+"""只查询显式配置的账户。凭据来自进程环境，远程请求不携带任何本地会话信息。"""
+
+import datetime as dt
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from decimal import Decimal
+from .store import config, number, field, timestamp, preferences, catalog, price
+
+MANDATORY = {
+    "openrouter": (
+        "OpenRouter",
+        "https://openrouter.ai/api/v1/credits",
+        "AGENT_USAGE_OPENROUTER_KEY",
+    ),
+    "deepseek": (
+        "DeepSeek",
+        "https://api.deepseek.com/user/balance",
+        "AGENT_USAGE_DEEPSEEK_KEY",
+    ),
+    "openai": (
+        "OpenAI 组织费用",
+        "https://api.openai.com/v1/organization/costs",
+        "AGENT_USAGE_OPENAI_ADMIN_KEY",
+    ),
+}
+
+
+def snapshot(db, q):
+    """以时间戳保护最新快照，过期窗口不能推断为已恢复全额。"""
+    name = field(q["name"])
+    if not name or q["kind"] not in ("window", "balance", "cost", "budget"):
+        raise ValueError("额度类型无效")
+    body = {
+        "name": name,
+        "kind": q["kind"],
+        "unit": field(q["unit"], 20),
+        "at": timestamp(q["at"]),
+    }
+    for key in ("used", "remaining", "limit"):
+        if q.get(key) is not None:
+            body[key] = float(
+                number(q[key], 10**12, -(10**12) if key != "limit" else 0)
+            )
+    if "used" not in body and "remaining" not in body:
+        raise ValueError("额度缺少数量")
+    if q.get("reset"):
+        body["reset"] = timestamp(q["reset"])
+    if q.get("note"):
+        body["note"] = field(q["note"], 240)
+    db.execute(
+        """insert into snapshots values(?,?) on conflict(name) do update set payload=excluded.payload
+      where json_extract(snapshots.payload,'$.at')<=json_extract(excluded.payload,'$.at')""",
+        (name, json.dumps(body, ensure_ascii=False)),
+    )
+
+
+def codex_limits(payload, at):
+    if not isinstance(payload, dict):
+        return
+    for k in ("primary", "secondary"):
+        win = payload.get(k)
+        if not win or win.get("used_percent") is None:
+            continue
+        minutes = int(win.get("window_minutes") or 0)
+        label = (
+            (
+                f"{minutes//1440} 天"
+                if minutes % 1440 == 0
+                else f"{minutes//60} 小时" if minutes % 60 == 0 else f"{minutes} 分钟"
+            )
+            if minutes
+            else k
+        )
+        name = payload.get("limit_name") or payload.get("limit_id") or "codex"
+        pct = float(number(win["used_percent"]))
+        yield dict(
+            name=f"Codex · {label}" + (f" · {name}" if name != "codex" else ""),
+            kind="window",
+            at=at,
+            reset=win.get("resets_at"),
+            unit="%",
+            limit=100,
+            used=pct,
+            remaining=max(0, 100 - pct),
+            note="本机日志快照 · " + str(payload.get("plan_type") or "Codex"),
+        )
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def get(url, headers):
+    # 拒绝重定向，避免密钥随跳转发送给其他域。自定义端点只能在本机配置文件内声明。
+    p = urllib.parse.urlsplit(url)
+    if p.scheme != "https" or not p.hostname or p.username or p.password or p.fragment:
+        raise ValueError("端点需使用 HTTPS")
+    req = urllib.request.Request(
+        url,
+        headers={
+            **headers,
+            "Accept": "application/json",
+            "User-Agent": "Agent-Usage/1",
+        },
+    )
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=10) as r:
+        blob = r.read(2_000_001)
+        if len(blob) > 2_000_000:
+            raise ValueError("响应体过大")
+        return json.loads(blob, parse_float=Decimal)
+
+
+def dig(obj, key):
+    for part in key.split("."):
+        obj = obj[int(part)] if isinstance(obj, list) else obj[part]
+    return obj
+
+
+def query(kind, name, key, custom=None, fetch=get):
+    instant = dt.datetime.now(dt.timezone.utc)
+    now = int(instant.timestamp())
+    params = dict(at=now, name=name, kind="balance", unit="USD", note="供应商查询")
+    headers = {"Authorization": "Bearer " + key}
+    url = custom["url"] if custom else MANDATORY[kind][1]
+    if kind == "openai":
+        first = instant.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        args = {"start_time": int(first.timestamp()), "end_time": now, "limit": 31}
+        amount = Decimal(0)
+        for i in range(100):
+            data = fetch(url + "?" + urllib.parse.urlencode(args), headers)
+            for bucket in data["data"]:
+                for result in bucket["results"]:
+                    v = result["amount"]
+                    if v["currency"].lower() != "usd":
+                        raise ValueError("货币格式未知")
+                    amount += Decimal(str(v["value"]))
+            if not data.get("has_more") and not data.get("next_page"):
+                break
+            if not data.get("next_page") or data["next_page"] == args.get("page"):
+                raise ValueError("费用分页不完整")
+            args["page"] = data["next_page"]
+        else:
+            raise ValueError("费用页数过多")
+        return [
+            {
+                **params,
+                "kind": "cost",
+                "used": amount,
+                "note": "本月累计 · UTC · 组织费用",
+            }
+        ]
+    if custom:
+        header = custom.get("header", "Authorization")
+        if header.lower() not in ("authorization", "x-api-key", "api-key"):
+            raise ValueError("不支持的密钥头")
+        headers = {header: custom.get("prefix", "Bearer ") + key}
+    data = fetch(url, headers)
+    if kind == "openrouter":
+        bought = Decimal(str(data["data"]["total_credits"]))
+        spent = Decimal(str(data["data"]["total_usage"]))
+        return [{**params, "limit": bought, "used": spent, "remaining": bought - spent}]
+    if kind == "deepseek":
+        return [
+            {
+                **params,
+                "name": name + " · " + a["currency"],
+                "unit": a["currency"],
+                "remaining": a["total_balance"],
+                "note": "充值 "
+                + str(a["topped_up_balance"])
+                + " · 赠送 "
+                + str(a["granted_balance"]),
+            }
+            for a in data["balance_infos"]
+        ]
+    params.update(
+        unit=custom["unit"], kind=custom.get("kind", "balance"), note="自定义查询"
+    )
+    for k in ("used", "remaining", "limit", "reset"):
+        if custom.get(k):
+            params[k] = dig(data, custom[k])
+    return [params]
+
+
+def connections():
+    entries = [(k, v[0], v[2], None) for k, v in MANDATORY.items()]
+    for extra in config().get("providers", []):
+        entries.append(("custom", field(extra["name"]), field(extra["key_env"]), extra))
+    for k, name, var, conf in entries:
+        if not re.fullmatch(r"AGENT_USAGE_[A-Z][A-Z0-9_]*", var):
+            raise ValueError("环境变量名需以 AGENT_USAGE_ 开头")
+        yield k, name, var, conf
+
+
+def refresh(db):
+    errors = []
+    for k, name, var, conf in connections():
+        key = os.getenv(var)
+        if not key:
+            continue
+        try:
+            records = query(k, name, key, conf)
+            if not records:
+                raise ValueError("空数据")
+            with db:
+                for rec in records:
+                    snapshot(db, rec)
+        except Exception as e:
+            # 外部响应和 URL 可能携带敏感字段，界面仅显示分类后的错误。
+            code = (
+                "HTTP " + str(e.code)
+                if isinstance(e, urllib.error.HTTPError)
+                else "网络或返回格式异常"
+            )
+            errors.append(name + " · " + code + "，保留上次数据")
+    return errors
+
+
+def balances(db):
+    result = [
+        json.loads(row[0])
+        for row in db.execute("select payload from snapshots order by name")
+    ]
+    settings = preferences(db)
+    if settings["budget"]:
+        # 本地预算固定按当地自然月，不跟随图表的临时筛选范围。
+        today = dt.date.today()
+        rules = {**catalog(), **settings["prices"]}
+        used = missing = 0
+        for r in db.execute(
+            """select model,mode,sum(inp) inp,sum(out) out,sum(cache) cache,
+            sum(writing) writing,sum(reported) reported from events where day between ? and ?
+            group by model,mode,reported is null""",
+            (str(today.replace(day=1)), str(today)),
+        ):
+            actual, est, _, unknown = price(r, rules)
+            used += actual + est
+            missing += unknown
+        used /= 1e9
+        result.insert(
+            0,
+            dict(
+                name="本月本地预算",
+                kind="budget",
+                unit="USD",
+                used=used,
+                limit=settings["budget"],
+                remaining=settings["budget"] - used,
+                at=int(time.time()),
+                note="已计价部分 · 含估算" + (" · 含未定价记录" if missing else ""),
+            ),
+        )
+    return {
+        "items": result,
+        "providers": [
+            {"name": n, "variable": var, "connected": bool(os.getenv(var))}
+            for _, n, var, _ in connections()
+        ],
+    }

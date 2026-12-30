@@ -1,0 +1,97 @@
+"""只提取响应的计量字段，上报到本机 Agent Usage。不会代理提示词和模型请求。"""
+
+import json
+import os
+import time
+import urllib.request
+import uuid
+
+
+def event(
+    response,
+    *,
+    agent,
+    provider,
+    session_id="",
+    project="",
+    event_id=None,
+    model=None,
+    timestamp=None,
+    cost_usd=None,
+    latency_ms=None,
+    role="main",
+):
+    if hasattr(response, "model_dump"):
+        response = response.model_dump(exclude_none=True)
+    raw = response.get("usage") or response.get("usageMetadata") or {}
+    allowed = (
+        "input_tokens",
+        "output_tokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "cache_write_input_tokens",
+        "reasoning_output_tokens",
+        "total_tokens",
+        "promptTokenCount",
+        "cachedContentTokenCount",
+        "toolUsePromptTokenCount",
+        "thoughtsTokenCount",
+        "candidatesTokenCount",
+        "totalTokenCount",
+    )
+    usage = {k: raw[k] for k in allowed if raw.get(k) is not None}
+    for k, item in (
+        ("input_tokens_details", "cached_tokens"),
+        ("prompt_tokens_details", "cached_tokens"),
+        ("completion_tokens_details", "reasoning_tokens"),
+        ("output_tokens_details", "reasoning_tokens"),
+    ):
+        if (raw.get(k) or {}).get(item) is not None:
+            usage[k] = {item: raw[k][item]}
+    return dict(
+        id=event_id
+        or response.get("id")
+        or response.get("responseId")
+        or str(uuid.uuid4()),
+        agent=agent,
+        provider=provider,
+        session_id=session_id,
+        project=project,
+        timestamp=timestamp
+        or response.get("created")
+        or response.get("created_at")
+        or int(time.time()),
+        model=model
+        or response.get("model")
+        or response.get("modelVersion")
+        or "未知模型",
+        usage=usage,
+        cost_usd=cost_usd,
+        latency_ms=latency_ms,
+        role=role,
+    )
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def send(payload, *, token=None, port=43821, quota=False, timeout=3):
+    """网络失败时调用方可重试同一 payload。账本按 agent、provider、id 去重。"""
+    url = f"http://127.0.0.1:{int(port)}/v1/" + ("quota" if quota else "events")
+    secret = token or os.environ["AGENT_USAGE_TOKEN"]
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={
+            "Authorization": "Bearer " + secret,
+            "Content-Type": "application/json",
+        },
+    )
+    with client.open(request, timeout=timeout) as r:
+        return json.load(r)

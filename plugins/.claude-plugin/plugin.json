@@ -1,0 +1,5 @@
+{
+  "name": "agent-usage",
+  "version": "1.0.0",
+  "description": "Query local usage, sessions and quota snapshots through Agent Usage."
+}

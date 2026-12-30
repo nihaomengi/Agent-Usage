@@ -1,0 +1,16 @@
+{
+  "sources": {},
+  "providers": [
+    {
+      "name": "My Gateway",
+      "key_env": "AGENT_USAGE_GATEWAY_KEY",
+      "url": "https://example.invalid/account",
+      "unit": "USD",
+      "header": "Authorization",
+      "prefix": "Bearer ",
+      "remaining": "data.balance",
+      "used": "data.spent",
+      "limit": "data.total"
+    }
+  ]
+}

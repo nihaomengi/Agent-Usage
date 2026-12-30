@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          13px -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      body {
+        margin: 0;
+        padding: 14px;
+      }
+      header,
+      .row,
+      .tools {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      b {
+        font-size: 16px;
+      }
+      small {
+        opacity: 0.68;
+        line-height: 1.6;
+      }
+      button {
+        border: none;
+        border-radius: 8px;
+        background: #6475921c;
+        padding: 6px 10px;
+        color: inherit;
+        cursor: pointer;
+      }
+      button.active {
+        color: #fff;
+        background: #1677ff;
+      }
+      #trend {
+        display: flex;
+        height: 85px;
+        align-items: end;
+        gap: 4px;
+        margin: 12px 0;
+      }
+      #trend i {
+        flex: 1;
+        min-width: 1px;
+        background: #3985fb;
+        border-radius: 5px 5px 1px 1px;
+        max-width: 48px;
+        animation: grow 0.45s ease-out;
+        transform-origin: bottom;
+      }
+      .row {
+        padding: 8px 0;
+        border-bottom: 1px solid #8882;
+      }
+      .row span {
+        width: 38%;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .row i {
+        flex: 1;
+        background: #8882;
+        border-radius: 5px;
+      }
+      .row em {
+        display: block;
+        height: 7px;
+        background: #17b998;
+        border-radius: 5px;
+        animation: grow 0.4s ease-out;
+        transform-origin: left;
+      }
+      #total {
+        font-size: 25px;
+        letter-spacing: -0.6px;
+        margin-top: 14px;
+        font-weight: 600;
+      }
+      @keyframes grow {
+        from {
+          transform: scale(0.08);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <b>Agent Usage</b>
+      <div class="tools">
+        <button id="money" class="active">费用</button
+        ><button id="tokens">Token</button>
+      </div>
+    </header>
+    <div id="total">读取中…</div>
+    <small id="days"></small>
+    <div id="trend"></div>
+    <div id="rows"></div>
+    <small id="note"></small>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let result,
+        mode = "money";
+      const send = (method, params, id) =>
+        parent.postMessage(
+          { jsonrpc: "2.0", method, params, ...(id ? { id } : {}) },
+          "*",
+        );
+      const text = (k, value) => ($(k).textContent = value);
+      const value = (r) =>
+        mode === "money" ? (r.priced_subtotal_usd ?? r.usd) : r.tokens;
+      const fmt = (r) =>
+        (mode === "money"
+          ? "$" + value(r).toLocaleString("en-US", { maximumFractionDigits: 5 })
+          : value(r).toLocaleString("en-US")) +
+        (r.unpriced_tokens && mode === "money" ? " *" : "");
+      function show() {
+        if (!result?.summary) return;
+        $("money").classList.toggle("active", mode === "money");
+        $("tokens").classList.toggle("active", mode === "tokens");
+        text("total", fmt(result.summary));
+        text(
+          "days",
+          result.from +
+            " — " +
+            result.to +
+            " · " +
+            result.summary.sessions +
+            " 个会话",
+        );
+        $("trend").replaceChildren();
+        $("rows").replaceChildren();
+        const max = Math.max(0.000001, ...result.trend.map(value));
+        for (const point of result.trend) {
+          const bar = document.createElement("i");
+          bar.title = point.label + " · " + fmt(point);
+          bar.style.height = (value(point) / max) * 100 + "%";
+          $("trend").append(bar);
+        }
+        const sorted = [...result.rows]
+          .sort((a, b) => value(b) - value(a))
+          .slice(0, 8);
+        for (const r of sorted) {
+          const row = document.createElement("div"),
+            title = document.createElement("span"),
+            track = document.createElement("i"),
+            fill = document.createElement("em");
+          row.className = "row";
+          title.textContent = r.label;
+          title.title = r.label;
+          track.append(fill);
+          fill.style.width = (100 * value(r)) / (value(sorted[0]) || 1) + "%";
+          row.append(title, track, document.createTextNode(fmt(r)));
+          $("rows").append(row);
+        }
+        text("note", result.note);
+        send("ui/notifications/size-changed", {
+          height: Math.ceil(document.body.getBoundingClientRect().height),
+        });
+      }
+      $("money").onclick = () => {
+        mode = "money";
+        show();
+      };
+      $("tokens").onclick = () => {
+        mode = "tokens";
+        show();
+      };
+      // MCP Apps 宿主通过父窗口发送数据。卡片只展示当前工具结果，不发起额外网络请求。
+      addEventListener("message", ({ source, data }) => {
+        if (source !== parent || data?.jsonrpc !== "2.0") return;
+        if (data.id === 1 && data.result)
+          send("ui/notifications/initialized", {});
+        if (data.method === "ui/notifications/tool-result") {
+          result = data.params?.structuredContent;
+          show();
+        }
+        if (data.method === "ui/resource-teardown")
+          parent.postMessage({ jsonrpc: "2.0", id: data.id, result: {} }, "*");
+      });
+      send(
+        "ui/initialize",
+        {
+          appInfo: { name: "agent-usage", version: "1.0.0" },
+          appCapabilities: {},
+          protocolVersion: "2026-01-26",
+        },
+        1,
+      );
+    </script>
+  </body>
+</html>

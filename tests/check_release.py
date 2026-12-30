@@ -1,0 +1,203 @@
+"""对打包目录进行端到端检查。全部数据写入独立临时目录，不使用真实业务日志。"""
+
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+import zstandard
+
+
+def check(exe, root):
+    env = {**os.environ, "AGENT_USAGE_HOME": str(root), "PYTHONUTF8": "1"}
+    config = {
+        "sources": {
+            "codex": str(root),
+            "claude": False,
+            "gemini": False,
+            "openclaw": False,
+        }
+    }
+    (root / "config.json").write_text(json.dumps(config), "utf-8")
+    f = root / "sessions/a.jsonl.zst"
+    f.parent.mkdir()
+    data = [
+        {"type": "session_meta", "payload": {"id": "demo", "cwd": "demo"}},
+        {"type": "turn_context", "payload": {"model": "gpt-6.3-astra"}},
+        {
+            "type": "event_msg",
+            "timestamp": "2026-03-14T12:00:00",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "last_token_usage": {
+                        "input_tokens": 50,
+                        "output_tokens": 4,
+                        "total_tokens": 54,
+                    }
+                },
+                "rate_limits": {"primary": {"used_percent": 7, "window_minutes": 300}},
+            },
+        },
+    ]
+    f.write_bytes(
+        zstandard.ZstdCompressor().compress("\n".join(map(json.dumps, data)).encode())
+    )
+
+    def cmd(*args, msgs=""):
+        return subprocess.run(
+            [str(exe), *args],
+            input=msgs,
+            encoding="utf-8",
+            capture_output=True,
+            check=True,
+            env=env,
+            timeout=45,
+        ).stdout
+
+    assert json.loads(cmd("scan"))[0]["added"] == 1
+    cmd("bundle")
+    plug = json.loads((root / "clients/agent-usage/.mcp.json").read_text("utf-8"))[
+        "mcpServers"
+    ]["agent-usage"]
+    assert Path(plug["command"]).resolve() == exe and plug["args"] == ["mcp"]
+    # 临时端口只用于本轮 HTTP 和 Node 插件验收，退出时只关闭本测试创建的子进程。
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    child = subprocess.Popen(
+        [str(exe), "serve", "--no-browser", "--port", str(port)],
+        env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def get(path):
+            r = urllib.request.Request(
+                f"http://127.0.0.1:{port}/" + path,
+                headers={"X-Agent-Usage": "dashboard"},
+            )
+            with client.open(r, timeout=6) as resp:
+                return resp.read()
+
+        for _ in range(50):
+            try:
+                if json.loads(get("health"))["app"] == "agent-usage":
+                    break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise AssertionError("服务未就绪")
+        assert (
+            b"Agent Usage" in get("")
+            and b"function" in get("app.js")
+            and b"--canvas" in get("app.css")
+        )
+        env["AGENT_USAGE_TOKEN"] = (root / "ingest.token").read_text()
+        node = """import {event,send} from './agent-usage.mjs';
+        const obj=event({id:'n1',model:'N',choices:['secret'],usage:{prompt_tokens:20,completion_tokens:6}},
+            {agent:'Node',provider:'Example',session_id:'s',timestamp:'2026-03-14T13:00:00',cost_usd:0.25});
+        if(JSON.stringify(obj).includes('secret')) throw Error('leak');
+        console.log(JSON.stringify(await send([obj,obj],{port:Number(process.argv[1])})));"""
+        out = subprocess.run(
+            ["node", "--input-type=module", "-e", node, str(port)],
+            cwd=exe.parent,
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout=15,
+            encoding="utf-8",
+        ).stdout
+        assert json.loads(out) == {"inserted": 1, "duplicates": 1}
+        api = json.loads(
+            get("api/report?from=2026-03-14&to=2026-03-14&dimension=agent&column=model")
+        )
+        assert (
+            api["summary"]["tokens"] == 80
+            and len(api["matrix"]) == 2
+            and api["summary"]["reported"] == 250000000
+        )
+        assert json.loads(get("api/quotas"))["items"][0]["remaining"] == 93
+        env.pop("AGENT_USAGE_TOKEN")
+        q = {"from": "2026-03-14", "to": "2026-03-14"}
+        ops = [
+            (
+                "initialize",
+                {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "Test", "version": "1"},
+                },
+            ),
+            ("notifications/initialized", {}),
+            ("tools/list", {}),
+            ("resources/read", {"uri": "ui://agent-usage/overview.html"}),
+        ]
+        ops += [
+            ("tools/call", {"name": "agent_usage_" + tool, "arguments": args})
+            for tool, args in [
+                ("quota", {}),
+                ("summary", q),
+                ("trend", q),
+                ("dashboard", q),
+                ("table", {**q, "dimension": "session"}),
+            ]
+        ]
+
+        def exchange(ops):
+            msgs = "".join(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": k,
+                        "params": v,
+                        **({"id": i} if i != 1 else {}),
+                    }
+                )
+                + "\n"
+                for i, (k, v) in enumerate(ops)
+            )
+            return [json.loads(x)["result"] for x in cmd("mcp", msgs=msgs).splitlines()]
+
+        res = exchange(ops)
+        assert (
+            len(res[1]["tools"]) == 6
+            and "ui/initialize" in res[2]["contents"][0]["text"]
+        )
+        assert res[4]["structuredContent"]["summary"]["tokens"] == 80
+        trend = res[5]["structuredContent"]["trend"]
+        assert (
+            len(trend) == 24
+            and trend[12]["label"] == "12"
+            and trend[12]["tokens"] == 54
+        )
+        assert len(res[6]["structuredContent"]["rows"]) == 2
+        sid = res[-1]["structuredContent"]["rows"][0]["label"]
+        detail = exchange(
+            ops[:2]
+            + [
+                (
+                    "tools/call",
+                    {"name": "agent_usage_session", "arguments": {**q, "session": sid}},
+                )
+            ]
+        )
+        assert detail[-1]["structuredContent"]["items"][0]["model"] == "N"
+        print(
+            "PASS packaged assets, Zstd, Node SDK, HTTP, matrix, quota, widget, six MCP tools and session drilldown"
+        )
+    finally:
+        if child.poll() is None:
+            child.terminate()
+        child.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(sys.argv[1]).resolve(), Path(tmp))

@@ -1,0 +1,317 @@
+"""本机应用。浏览器面板与第三方写入通道分离，不提供任意文件读取或转发接口。"""
+
+import contextlib
+import http.server
+import json
+import os
+import secrets
+import sqlite3
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+from . import VERSION
+from .store import (
+    home,
+    database,
+    view,
+    insert,
+    ROOT,
+    preferences,
+    save_settings,
+    catalog,
+    CATALOG,
+)
+from .report import report, details
+from .scan import scan
+from .quotas import balances, refresh, snapshot
+
+PORT = 43821
+HOST = "127.0.0.1"
+STATIC = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/app.css": ("app.css", "text/css"),
+    "/mark.svg": ("mark.svg", "image/svg+xml"),
+}
+
+
+def plugin_config():
+    cmd = sys.executable
+    args = [] if getattr(sys, "frozen", False) else [str(ROOT / "agent_usage.py")]
+    args.append("mcp")
+    entry = {"command": cmd, "args": args}
+    return {
+        "Codex": "[mcp_servers.agent-usage]\ncommand = "
+        + json.dumps(cmd, ensure_ascii=False)
+        + "\nargs = "
+        + json.dumps(args, ensure_ascii=False),
+        "Claude Code · Cursor · Gemini CLI": json.dumps(
+            {"mcpServers": {"agent-usage": entry}}, indent=2, ensure_ascii=False
+        ),
+        "VS Code": json.dumps(
+            {"servers": {"agent-usage": {"type": "stdio", **entry}}},
+            indent=2,
+            ensure_ascii=False,
+        ),
+        "OpenCode": json.dumps(
+            {
+                "mcp": {
+                    "agent-usage": {
+                        "type": "local",
+                        "command": [cmd, *args],
+                        "enabled": True,
+                    }
+                }
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        "CC Switch": json.dumps(
+            {"type": "stdio", **entry}, indent=2, ensure_ascii=False
+        ),
+    }
+
+
+def bundle():
+    """生成引用实际可执行文件的独立插件目录，用户原有客户端配置保持原样。"""
+    import shutil
+
+    dest = home() / "clients"
+    package = dest / "agent-usage"
+    package.mkdir(parents=True, exist_ok=True)
+    snippets = plugin_config()
+    generic = "Claude Code · Cursor · Gemini CLI"
+    for client, name in (
+        ("Codex", "codex.toml"),
+        (generic, "mcp.json"),
+        ("OpenCode", "opencode.json"),
+        ("VS Code", "vscode.json"),
+        ("CC Switch", "cc-switch.json"),
+    ):
+        (dest / name).write_text(snippets[client] + "\n", "utf-8")
+    for part in (".claude-plugin", ".codex-plugin"):
+        (package / part).mkdir(exist_ok=True)
+        shutil.copyfile(
+            ROOT / "plugins" / part / "plugin.json", package / part / "plugin.json"
+        )
+    (package / ".mcp.json").write_text(snippets[generic] + "\n", "utf-8")
+    return str(dest)
+
+
+def token():
+    path = home() / "ingest.token"
+    if not path.exists():
+        try:
+            with os.fdopen(
+                os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w"
+            ) as f:
+                f.write(secrets.token_urlsafe(32))
+        except FileExistsError:
+            pass
+    key = path.read_text().strip()
+    if len(key) < 32:
+        raise ValueError("本机写入令牌损坏")
+    return key
+
+
+class Service(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def __init__(self, port):
+        super().__init__((HOST, port), Handler)
+        self.origin = f"http://{HOST}:{self.server_port}"
+        self.guard = threading.Lock()
+        self.status = {"busy": False, "at": 0, "sources": [], "errors": []}
+        with contextlib.closing(database()):
+            self.key = token()
+
+    def update(self, external=False):
+        if not self.guard.acquire(blocking=False):
+            return self.status
+        self.status = {**self.status, "busy": True}
+        try:
+            with contextlib.closing(database()) as db:
+                sources = scan(db)
+                errors = refresh(db) if external else self.status["errors"]
+                self.status = {
+                    "busy": False,
+                    "at": int(time.time()),
+                    "sources": sources,
+                    "errors": errors,
+                }
+        except Exception:
+            self.status = {
+                **self.status,
+                "busy": False,
+                "errors": ["本地采集异常，请检查配置文件和文件权限"],
+            }
+        finally:
+            self.guard.release()
+        return self.status
+
+    def monitor(self):
+        while True:
+            self.update()
+            time.sleep(120)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, data, status=200, mime="application/json"):
+        blob = (
+            data
+            if isinstance(data, bytes)
+            else json.dumps(
+                data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ).encode()
+        )
+        self.send_response(status)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(blob)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        )
+        self.end_headers()
+        self.wfile.write(blob)
+
+    def do_GET(self):
+        try:
+            self.handle_request()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            IndexError,
+        ) as e:
+            self.send(
+                {
+                    "error": (
+                        str(e)[:140]
+                        if isinstance(e, ValueError)
+                        else "请检查字段和数据类型"
+                    )
+                },
+                400,
+            )
+        except (sqlite3.Error, OSError):
+            self.send({"error": "无法读取账本，请检查路径、版本和文件权限"}, 503)
+        except Exception:
+            self.send({"error": "请求未能完成，请检查服务状态"}, 500)
+
+    do_POST = do_GET
+
+    def handle_request(self):
+        self.connection.settimeout(12)
+        method = self.command
+        url = urllib.parse.urlsplit(self.path)
+        path = url.path
+        args = dict(urllib.parse.parse_qsl(url.query, max_num_fields=32))
+        origin = self.server.origin
+        if (
+            self.headers.get("Host") != origin[7:]
+            or self.headers.get("Origin", origin) != origin
+        ):
+            return self.send({"error": "仅允许同源访问"}, 403)
+        if method == "GET" and path in STATIC:
+            name, mime = STATIC[path]
+            return self.send((ROOT / "web" / name).read_bytes(), mime=mime)
+        if method == "GET" and path == "/health":
+            return self.send({"app": "agent-usage", "version": VERSION})
+        if path in ("/v1/events", "/v1/quota") and method == "POST":
+            if not secrets.compare_digest(
+                self.headers.get("Authorization", ""), "Bearer " + self.server.key
+            ):
+                return self.send({"error": "请核对写入令牌"}, 401)
+        elif (
+            self.headers.get("X-Agent-Usage") != "dashboard"
+            or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+        ):
+            return self.send({"error": "仅支持本机应用请求"}, 403)
+        if method == "POST":
+            size = int(self.headers.get("Content-Length", "0"))
+            if (
+                not 0 < size <= 4_000_000
+                or self.headers.get_content_type() != "application/json"
+            ):
+                raise ValueError("请使用 4 MB 以内的 JSON")
+            body = json.loads(self.rfile.read(size))
+            if path == "/api/scan":
+                return self.send(self.server.update(bool(body.get("external"))))
+        with contextlib.closing(database()) as db:
+            if method == "GET":
+                if path == "/api/status":
+                    return self.send(
+                        {
+                            **self.server.status,
+                            "version": VERSION,
+                            "prefs": preferences(db),
+                            "catalog": catalog(),
+                            "catalog_date": CATALOG["as_of"],
+                            "plugin": plugin_config(),
+                            "data_dir": str(home()),
+                        }
+                    )
+                view(db)
+                for target, fn in [("/api/report", report), ("/api/events", details)]:
+                    if path == target:
+                        return self.send(fn(db, args))
+                if path == "/api/quotas":
+                    return self.send(balances(db))
+            elif path == "/api/settings":
+                return self.send(save_settings(db, body))
+            elif path in ("/api/import", "/v1/events", "/v1/quota"):
+                rows = body if isinstance(body, list) else [body]
+                if not 1 <= len(rows) <= 5000:
+                    raise ValueError("一次请提交 1 至 5000 条记录")
+                with db:
+                    if path == "/v1/quota":
+                        for item in rows:
+                            snapshot(db, item)
+                        result = {"snapshots": len(rows)}
+                    else:
+                        added = insert(db, rows)
+                        result = {"inserted": added, "duplicates": len(rows) - added}
+                return self.send(result)
+        self.send({"error": "未知路径"}, 404)
+
+
+def serve(port, browser):
+    try:
+        server = Service(port)
+    except OSError:
+        # 仅在目标端口确认为 Agent Usage 时复用已启动的窗口入口。
+        import urllib.request
+
+        url = f"http://{HOST}:{port}"
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            url + "/health", timeout=2
+        ) as response:
+            if json.load(response).get("app") != "agent-usage":
+                raise
+        if browser:
+            webbrowser.open(url)
+        return
+    threading.Thread(target=server.monitor, daemon=True).start()
+    if browser:
+        threading.Timer(0.25, lambda: webbrowser.open(server.origin)).start()
+    if sys.stdout:
+        print(server.origin, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

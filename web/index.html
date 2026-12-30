@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Agent Usage · 用量工作台</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <aside id="side">
+      <div class="brand">
+        <img src="/mark.svg" width="37" height="37" alt="" />Agent Usage
+      </div>
+      <nav id="navigation" aria-label="工作空间"></nav>
+      <div class="foot">
+        <div class="lamp"></div>
+        <div><b id="local">本地账本</b><small id="clock">正在连接…</small></div>
+        <button data-do="theme" class="plain" title="切换外观"></button>
+      </div>
+    </aside>
+    <div id="dimmer" data-do="menu"></div>
+    <main>
+      <header>
+        <button
+          class="plain"
+          id="menu"
+          data-do="menu"
+          aria-label="打开侧栏"
+        ></button>
+        <div class="tit">
+          <h1 id="heading">用量概览</h1>
+          <div id="subtitle"></div>
+        </div>
+        <div id="toolbar"></div>
+      </header>
+      <div id="filters"></div>
+      <div id="view"><div class="waiting">正在读取本地账本…</div></div>
+    </main>
+    <dialog id="drawer" aria-label="用量详情"></dialog>
+    <dialog id="pop" aria-label="筛选和设置"></dialog>
+    <div id="tooltip" role="tooltip" hidden></div>
+    <div id="toast" role="status"></div>
+  </body>
+</html>
