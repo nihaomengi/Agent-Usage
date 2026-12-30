@@ -149,7 +149,9 @@ agent-usage.exe prices --force
 
 ## DeepSeek Harness 原生插件
 
-推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.0/dsh-agent-usage-panel-1.0.0.tgz)。
+推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件 → 添加插件」中输入 [`dsh-agent-usage-panel@1.0.0`](https://www.npmjs.com/package/dsh-agent-usage-panel/v/1.0.0)，确认安装并启用。
+
+如需搜索安装，在「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.0/dsh-agent-usage-panel-1.0.0.tgz)。
 
 独立模式直接读取本机 Harness 会话。要复用本工作台的多 Agent 账本和额度快照，请参考 [Windows 绑定版](plugins/deepseek-harness/README.md)。两个面板只需启用一个，原有 MCP 工具可以同时保留。
 
