@@ -21,7 +21,7 @@
 
 ## 独立插件与开发
 
-发行页也提供标准 `dsh-agent-usage-1.0.0.tgz` 和格式 1 的私有索引。索引仅描述固定提交，使用它需要自行托管在 Harness 可以读取的地址，且安装端需有仓库读取权限。直接使用源码或插件包需另外安装 Agent Usage。运行时会查找 `DSH_HOME` 下的 `dsh-agent-usage.json` 中的 `executable` 字段，默认主目录为 `~/.dsh`。未指定时从插件同级的 `agent-usage` 目录寻找程序。完整包里的安装器会自动写入该路径。
+本目录是早期 Windows 绑定版。新用户请使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel) 和[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)。旧版请使用本仓库发行页的压缩包，避免与第三方同名 npm 包混淆。直接使用源码或插件包需另外安装 Agent Usage。运行时会查找 `DSH_HOME` 下的 `dsh-agent-usage.json` 中的 `executable` 字段，默认主目录为 `~/.dsh`。未指定时从插件同级的 `agent-usage` 目录寻找程序。完整包里的安装器会自动写入该路径。
 
 从仓库源码安装，可在仓库根目录执行以下命令，替换示例中的程序位置。
 

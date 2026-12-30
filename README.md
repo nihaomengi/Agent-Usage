@@ -149,7 +149,9 @@ agent-usage.exe prices --force
 
 ## DeepSeek Harness 原生插件
 
-[Agent Usage · 用量分析](plugins/deepseek-harness/README.md) 可将用量面板嵌入 Harness 侧栏，支持模型费用、会话逐请求明细、趋势、额度快照和日志同步。Windows 完整包可从[插件发行页](https://github.com/nihaomengi/Agent-Usage/releases/tag/harness-v1.0.0)下载。原有 MCP 工具可以同时保留。
+推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.0/dsh-agent-usage-panel-1.0.0.tgz)。
+
+独立模式直接读取本机 Harness 会话。要复用本工作台的多 Agent 账本和额度快照，请参考 [Windows 绑定版](plugins/deepseek-harness/README.md)。两个面板只需启用一个，原有 MCP 工具可以同时保留。
 
 ## 插件接入
 
