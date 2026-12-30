@@ -9,7 +9,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from decimal import Decimal
-from .store import config, number, field, timestamp, preferences, catalog, price
+from .store import config, number, field, timestamp, preferences, price
+from .prices import Book, TIER
 
 MANDATORY = {
     "openrouter": (
@@ -46,7 +47,17 @@ def snapshot(db, q):
             body[key] = float(
                 number(q[key], 10**12, -(10**12) if key != "limit" else 0)
             )
-    if "used" not in body and "remaining" not in body:
+    for k in ("source", "account", "bucket", "window", "group", "amount_unit"):
+        if q.get(k):
+            body[k] = field(q[k])
+    if q.get("models"):
+        body["models"] = [field(m) for m in q["models"][:50]]
+    if q.get("amount") is not None:
+        body["amount"] = float(number(q["amount"]))
+    for k in ("disabled", "shared"):
+        if q.get(k) is True:
+            body[k] = True
+    if "used" not in body and "remaining" not in body and not body.get("disabled"):
         raise ValueError("额度缺少数量")
     if q.get("reset"):
         body["reset"] = timestamp(q["reset"])
@@ -55,7 +66,10 @@ def snapshot(db, q):
     db.execute(
         """insert into snapshots values(?,?) on conflict(name) do update set payload=excluded.payload
       where json_extract(snapshots.payload,'$.at')<=json_extract(excluded.payload,'$.at')""",
-        (name, json.dumps(body, ensure_ascii=False)),
+        (
+            "google:" + field(q["identity"], 40) if q.get("identity") else name,
+            json.dumps(body, ensure_ascii=False),
+        ),
     )
 
 
@@ -199,7 +213,9 @@ def connections():
 
 
 def refresh(db):
-    errors = []
+    from .google_usage import refresh as refresh_google
+
+    errors = refresh_google(db)
     for k, name, var, conf in connections():
         key = os.getenv(var)
         if not key:
@@ -223,20 +239,27 @@ def refresh(db):
 
 
 def balances(db):
+    from .google_usage import providers as google_providers
+
     result = [
         json.loads(row[0])
         for row in db.execute("select payload from snapshots order by name")
     ]
+    now = int(time.time())
+    for r in result:
+        if r.get("reset"):
+            r["seconds_left"] = max(0, r["reset"] - now)
+            r["expired"] = r["reset"] <= now
     settings = preferences(db)
     if settings["budget"]:
         # 本地预算固定按当地自然月，不跟随图表的临时筛选范围。
         today = dt.date.today()
-        rules = {**catalog(), **settings["prices"]}
+        rules = Book(db)
         used = missing = 0
         for r in db.execute(
-            """select model,mode,sum(inp) inp,sum(out) out,sum(cache) cache,
+            f"""select model,mode,provider,day,{TIER} high,sum(inp) inp,sum(out) out,sum(cache) cache,
             sum(writing) writing,sum(reported) reported from events where day between ? and ?
-            group by model,mode,reported is null""",
+            group by model,mode,provider,day,high,reported is null""",
             (str(today.replace(day=1)), str(today)),
         ):
             actual, est, _, unknown = price(r, rules)
@@ -258,7 +281,8 @@ def balances(db):
         )
     return {
         "items": result,
-        "providers": [
+        "providers": google_providers(db)
+        + [
             {"name": n, "variable": var, "connected": bool(os.getenv(var))}
             for _, n, var, _ in connections()
         ],

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from .store import bridge_path, config, insert, timestamp
 from .quotas import snapshot, codex_limits
+from .adapters import extra_sources, extra_parse, extra_files, ag_index
 
 
 def sources():
@@ -22,6 +23,7 @@ def sources():
         value = roots.get(k, default)
         if value:
             yield k, Path(value).expanduser()
+    yield from extra_sources()
 
 
 def files(kind, root):
@@ -32,10 +34,13 @@ def files(kind, root):
                     yield f
     elif kind == "gemini":
         yield from root.glob("*/chats/session-*.json")
+        yield from root.glob("*/chats/**/*.jsonl")
     elif kind == "openclaw":
         yield from root.glob("*/sessions/*.jsonl")
-    else:
+    elif kind == "claude":
         yield from root.rglob("*.jsonl")
+    else:
+        yield from extra_files(kind, root)
 
 
 def lines(f):
@@ -86,26 +91,13 @@ def last_limits(db, paths):
 
 
 def parse(kind, f, stats, limits):
+    if kind not in ("gemini", "claude", "openclaw", "codex"):
+        yield from extra_parse(kind, f, stats, limits)
+        return
     if kind == "gemini":
-        data = json.loads(f.read_bytes())
-        for msg in data.get("messages", []):
-            u = msg.get("tokens")
-            if not u or msg.get("type") != "gemini":
-                continue
-            yield dict(
-                id=msg["id"],
-                agent="Gemini CLI",
-                provider="Google",
-                project=data.get("projectHash", f.parent.parent.name),
-                session_id=data["sessionId"],
-                timestamp=msg["timestamp"],
-                model=msg.get("model", ""),
-                input_tokens=u.get("input", 0) + u.get("tool", 0),
-                cached_input_tokens=u.get("cached", 0),
-                output_tokens=u.get("output", 0) + u.get("thoughts", 0),
-                reasoning_output_tokens=u.get("thoughts", 0),
-                total_tokens=u.get("total"),
-            )
+        from .google_usage import gemini_messages
+
+        yield from gemini_messages(f, stats)
         return
     sid, project, model = f.name.split(".jsonl")[0], "", ""
     prior = None
@@ -211,6 +203,11 @@ def scan(db):
             exists=root.is_dir(),
         )
         results.append(stats)
+        if kind in ("antigravity", "agy"):
+            try:
+                stats["index"] = ag_index(root)
+            except Exception:
+                stats["issues"] += 1
         if kind == "codex" and bridge_path():
             stats.update(bridge=True, issues=last_limits(db, paths))
             continue
@@ -220,7 +217,11 @@ def scan(db):
                 old = db.execute(
                     "select size,modified,issues from scanned where path=?", (str(f),)
                 ).fetchone()
-                if old and (st.st_size, st.st_mtime_ns) == tuple(old[:2]):
+                if (
+                    kind != "opencode"
+                    and old
+                    and (st.st_size, st.st_mtime_ns) == tuple(old[:2])
+                ):
                     stats["issues"] += old[2]
                     continue
                 stats["changed"] += 1

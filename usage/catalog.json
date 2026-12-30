@@ -293,6 +293,109 @@
       "cached_input_usd_per_million": "0.175",
       "output_usd_per_million": "14.00",
       "source": "https://developers.openai.com/api/docs/models/gpt-5.2-codex"
+    },
+    {
+      "model": "gemini-2.5-pro",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "1.25",
+      "cached_input_usd_per_million": "0.125",
+      "output_usd_per_million": "10.0",
+      "above_200k_usd_per_million": [
+        2.5,
+        0.25,
+        null,
+        15.0
+      ]
+    },
+    {
+      "model": "gemini-2.5-flash",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "0.3",
+      "cached_input_usd_per_million": "0.03",
+      "output_usd_per_million": "2.5"
+    },
+    {
+      "model": "gemini-2.5-flash-lite",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "0.1",
+      "cached_input_usd_per_million": "0.01",
+      "output_usd_per_million": "0.4"
+    },
+    {
+      "model": "gemini-3.1-pro-preview",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "2.0",
+      "cached_input_usd_per_million": "0.2",
+      "output_usd_per_million": "12.0",
+      "above_200k_usd_per_million": [
+        4.0,
+        0.4,
+        null,
+        18.0
+      ]
+    },
+    {
+      "model": "gemini-3-flash-preview",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "0.5",
+      "cached_input_usd_per_million": "0.05",
+      "output_usd_per_million": "3.0"
+    },
+    {
+      "model": "gemini-3.1-flash-lite",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "0.25",
+      "cached_input_usd_per_million": "0.025",
+      "output_usd_per_million": "1.5"
+    },
+    {
+      "model": "gemini-3.5-flash",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "1.5",
+      "cached_input_usd_per_million": "0.15",
+      "output_usd_per_million": "9.0"
+    },
+    {
+      "model": "gemini-4-neon",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "3.0",
+      "cached_input_usd_per_million": "0.15",
+      "output_usd_per_million": "15.0"
+    },
+    {
+      "model": "claude-sonnet-4-6",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "3.0",
+      "cached_input_usd_per_million": "0.3",
+      "cache_write_input_usd_per_million": "3.75",
+      "output_usd_per_million": "15.0"
+    },
+    {
+      "model": "claude-opus-4-6",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "5.0",
+      "cached_input_usd_per_million": "0.5",
+      "cache_write_input_usd_per_million": "6.25",
+      "output_usd_per_million": "25.0"
+    },
+    {
+      "model": "claude-haiku-4-5",
+      "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+      "as_of": "2026-12-30",
+      "input_usd_per_million": "1.0",
+      "cached_input_usd_per_million": "0.1",
+      "cache_write_input_usd_per_million": "1.25",
+      "output_usd_per_million": "5.0"
     }
   ]
 }

@@ -2,7 +2,8 @@
 
 import datetime as dt
 from collections import defaultdict
-from .store import catalog, preferences, price, field
+from .store import preferences, price, field
+from .prices import Book, TIER, input_band
 
 DIMS = ("agent", "provider", "project", "model", "session", "role", "mode")
 FIELDS = (
@@ -94,17 +95,17 @@ def report(db, q):
     start, end = window(q)
     cond, args = where(q)
     cfg = preferences(db)
-    rates = {**catalog(), **cfg["prices"]}
+    rates = Book(db)
     hourly = start == end
     period = (
         "hr" if hourly else "substr(day,1,7)" if (end - start).days > 365 else "day"
     )
     # 将显式费用和需估价的事件拆组，按服务模式计价后才能合并。SQLite 只返回必要列。
-    sql = f"""select {period} bucket,agent,provider,project,model,role,mode,sid,
+    sql = f"""select {period} bucket,day,{TIER} high,agent,provider,project,model,role,mode,sid,
     min(stamp) first,max(stamp) last,count(*) requests,sum(status in ('error','failed')) failures,
     coalesce(sum(latency),0) latency,count(latency) timed,sum(inp) inp,sum(cache) cache,
     sum(writing) writing,sum(out) out,sum(reason) reason,sum(reported) reported
-    from events where {cond} group by bucket,agent,provider,project,model,role,mode,sid,reported is null"""
+    from events where {cond} group by bucket,day,high,agent,provider,project,model,role,mode,sid,reported is null"""
     full = empty()
     tables = {k: defaultdict(empty) for k in DIMS}
     buckets = defaultdict(empty)
@@ -189,14 +190,29 @@ def details(db, q):
     cond, args = where(q)
     limit = min(max(int(q.get("limit", 50)), 1), 200)
     offset = max(0, int(q.get("offset", 0)))
-    rates = {**catalog(), **preferences(db)["prices"]}
+    rates = Book(db)
     rows = []
     for event in db.execute(
         f"select * from events where {cond} order by stamp desc,uid desc limit ? offset ?",
         [*args, limit + 1, offset],
     ):
         entry = dict(event)
+        if entry["agent"] == "Antigravity" and entry["sid"]:
+            ref = db.execute(
+                "select at,usd,sub from ag_estimate where sid=?", (entry["sid"],)
+            ).fetchone()
+            if ref:
+                entry["session_estimate"] = dict(ref)
         actual, est, parts, unknown = price(entry, rates)
+        rate, src, day, tier = rates.resolve(
+            entry["model"], entry["provider"], entry["day"], input_band(entry["inp"])
+        )
+        entry.update(
+            price_source=src if entry["reported"] is None else "数据源上报",
+            price_day=day,
+            price_tier=tier,
+            unit_price=rate,
+        )
         entry.update(
             usd=(actual + est) / 1e9, unknown=unknown, components=parts, estimated=est
         )

@@ -21,9 +21,29 @@ def event(
     latency_ms=None,
     role="main",
 ):
+    # Antigravity SDK 的 ChatResponse 可能是数据类，只取本轮 usage_metadata。
+    if hasattr(response, "usage_metadata") and not hasattr(response, "model_dump"):
+        response = {"usage_metadata": response.usage_metadata}
     if hasattr(response, "model_dump"):
         response = response.model_dump(exclude_none=True)
-    raw = response.get("usage") or response.get("usageMetadata") or {}
+    raw = (
+        response.get("usage")
+        or response.get("usageMetadata")
+        or response.get("usage_metadata")
+        or {}
+    )
+    if not isinstance(raw, dict):
+        raw = {
+            k: getattr(raw, k, None)
+            for k in (
+                "prompt_token_count",
+                "cached_content_token_count",
+                "candidates_token_count",
+                "thoughts_token_count",
+                "total_token_count",
+                "tool_use_prompt_token_count",
+            )
+        }
     allowed = (
         "input_tokens",
         "output_tokens",
@@ -41,6 +61,15 @@ def event(
         "thoughtsTokenCount",
         "candidatesTokenCount",
         "totalTokenCount",
+        "input_token_count",
+        "prompt_token_count",
+        "cached_content_token_count",
+        "candidates_token_count",
+        "thoughts_token_count",
+        "total_token_count",
+        "tool_use_prompt_token_count",
+        "thinking_tokens",
+        "cache_read_tokens",
     )
     usage = {k: raw[k] for k in allowed if raw.get(k) is not None}
     for k, item in (
@@ -55,6 +84,7 @@ def event(
         id=event_id
         or response.get("id")
         or response.get("responseId")
+        or response.get("response_id")
         or str(uuid.uuid4()),
         agent=agent,
         provider=provider,
@@ -67,6 +97,7 @@ def event(
         model=model
         or response.get("model")
         or response.get("modelVersion")
+        or response.get("model_version")
         or "未知模型",
         usage=usage,
         cost_usd=cost_usd,

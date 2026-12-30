@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -26,6 +27,7 @@ from .store import (
 from .report import report, details
 from .scan import scan
 from .quotas import balances, refresh, snapshot
+from . import prices
 
 PORT = 43821
 HOST = "127.0.0.1"
@@ -42,7 +44,30 @@ def plugin_config():
     args = [] if getattr(sys, "frozen", False) else [str(ROOT / "agent_usage.py")]
     args.append("mcp")
     entry = {"command": cmd, "args": args}
+    if os.name == "nt":
+        statusline = subprocess.list2cmdline([cmd, *args[:-1], "agy-status"])
+    else:
+        import shlex
+
+        statusline = shlex.join([cmd, *args[:-1], "agy-status"])
     return {
+        "Antigravity": json.dumps(
+            {"mcpServers": {"agent-usage": entry}}, indent=2, ensure_ascii=False
+        ),
+        "Antigravity CLI · 状态行": json.dumps(
+            {
+                "statusLine": {
+                    "type": "command",
+                    "command": statusline,
+                    "stack_with_default": True,
+                }
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        "Gemini CLI": json.dumps(
+            {"mcpServers": {"agent-usage": entry}}, indent=2, ensure_ascii=False
+        ),
         "Codex": "[mcp_servers.agent-usage]\ncommand = "
         + json.dumps(cmd, ensure_ascii=False)
         + "\nargs = "
@@ -86,6 +111,9 @@ def bundle():
     for client, name in (
         ("Codex", "codex.toml"),
         (generic, "mcp.json"),
+        ("Antigravity", "antigravity-mcp_config.json"),
+        ("Antigravity CLI · 状态行", "antigravity-settings.json"),
+        ("Gemini CLI", "gemini-settings.json"),
         ("OpenCode", "opencode.json"),
         ("VS Code", "vscode.json"),
         ("CC Switch", "cc-switch.json"),
@@ -153,6 +181,18 @@ class Service(http.server.ThreadingHTTPServer):
         return self.status
 
     def monitor(self):
+        # 价目更新使用单独线程，不阻塞本地会话扫描，也不触发任何付费模型调用。
+        def daily():
+            while True:
+                try:
+                    if os.environ.get("AGENT_USAGE_OFFLINE") != "1":
+                        with contextlib.closing(database()) as db:
+                            prices.update(db)
+                except (sqlite3.Error, OSError):
+                    pass
+                time.sleep(1800)
+
+        threading.Thread(target=daily, daemon=True).start()
         while True:
             self.update()
             time.sleep(120)
@@ -230,7 +270,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send((ROOT / "web" / name).read_bytes(), mime=mime)
         if method == "GET" and path == "/health":
             return self.send({"app": "agent-usage", "version": VERSION})
-        if path in ("/v1/events", "/v1/quota") and method == "POST":
+        if path in ("/v1/events", "/v1/quota", "/v1/traces") and method == "POST":
             if not secrets.compare_digest(
                 self.headers.get("Authorization", ""), "Bearer " + self.server.key
             ):
@@ -260,22 +300,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "prefs": preferences(db),
                             "catalog": catalog(),
                             "catalog_date": CATALOG["as_of"],
+                            "price_status": prices.status(db),
                             "plugin": plugin_config(),
                             "data_dir": str(home()),
                         }
                     )
+                if path == "/api/prices":
+                    return self.send(prices.Book(db).search(args))
                 view(db)
                 for target, fn in [("/api/report", report), ("/api/events", details)]:
                     if path == target:
                         return self.send(fn(db, args))
                 if path == "/api/quotas":
                     return self.send(balances(db))
+            elif path == "/api/prices":
+                return self.send(prices.update(db, True))
             elif path == "/api/settings":
                 return self.send(save_settings(db, body))
-            elif path in ("/api/import", "/v1/events", "/v1/quota"):
+            elif path in ("/api/import", "/v1/events", "/v1/quota", "/v1/traces"):
                 rows = body if isinstance(body, list) else [body]
                 if not 1 <= len(rows) <= 5000:
                     raise ValueError("一次请提交 1 至 5000 条记录")
+                if path in ("/api/import", "/v1/traces") or (
+                    path == "/v1/quota" and "kind" not in rows[0]
+                ):
+                    from .adapters import ingest
+
+                    result = ingest(db, rows)
+                    return self.send({} if path == "/v1/traces" else result)
                 with db:
                     if path == "/v1/quota":
                         for item in rows:

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import ssl
 import subprocess
 import sys
 
@@ -29,6 +30,14 @@ cmd = [
     "--specpath",
     str(out),
 ]
+# 部分 Python Windows 发行版会在创建 SSLContext 时读取随附的根证书拒绝列表。
+# 保留解释器自带的限制，避免打包后 HTTPS 初始化因缺少此资源而失败。
+denied = Path(ssl.__file__).with_name("codex-rejected-cas.pem")
+if denied.is_file():
+    raw = denied.read_bytes()
+    if b"PRIVATE KEY" in raw or b"BEGIN TRUSTED CERTIFICATE" not in raw:
+        raise SystemExit("TLS 运行时资源格式异常")
+    cmd += ["--add-data", str(denied) + os.pathsep + "."]
 for path in (
     "web",
     "usage/catalog.json",
@@ -48,6 +57,7 @@ for name in ("README.md", "config.example.json"):
     if (root / name).exists():
         shutil.copyfile(root / name, dest / name)
 shutil.copytree(root / "licenses", dest / "licenses")
+shutil.copyfile(root / "scripts/install_daily.ps1", dest / "install_daily.ps1")
 for filename in ("agent-usage.mjs", "agent_usage_sdk.py"):
     shutil.copyfile(root / "plugins" / filename, dest / filename)
 for name, args in (("Start", "serve"), ("Setup-Plugins", "bundle")):

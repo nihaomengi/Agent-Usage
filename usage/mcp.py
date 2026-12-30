@@ -48,7 +48,16 @@ def tools():
             **{k: {"type": "string"} for k in ("agent", "model", "provider")},
         }
         if suffix == "quota":
-            fields = {}
+            fields = {
+                "model": {
+                    "type": "string",
+                    "description": "模型名或额度组。组内共用，不可相加。",
+                },
+                "provider": {
+                    "type": "string",
+                    "description": "例如 Gemini CLI、Antigravity 或 Codex",
+                },
+            }
         if suffix in ("table", "dashboard"):
             fields["dimension"] = {
                 "type": "string",
@@ -132,9 +141,42 @@ def call(db, name, args):
             raise ValueError("参数类型不正确")
     suffix = name.removeprefix("agent_usage_")
     if suffix == "quota":
+        records = balances(db)["items"]
+        for k in ("provider", "model"):
+            needle = args.get(k, "").lower()
+            if not needle:
+                continue
+            records = [
+                r
+                for r in records
+                if needle
+                in " ".join(
+                    [
+                        r.get("source", ""),
+                        r["name"],
+                        r.get("bucket", ""),
+                        *r.get("models", []),
+                    ]
+                ).lower()
+                or (
+                    k == "model"
+                    and r.get("shared")
+                    and not r.get("models")
+                    and (
+                        (
+                            needle.startswith("gemini-")
+                            and r.get("bucket", "").startswith("gemini-")
+                        )
+                        or (
+                            needle.startswith(("claude-", "gpt-"))
+                            and r.get("bucket", "").startswith("3p-")
+                        )
+                    )
+                )
+            ]
         data = {
-            "items": balances(db)["items"],
-            "warning": "快照按 at 记录，超过 reset 后请重新采集。",
+            "items": records,
+            "warning": "快照按 at 记录。expired 或 disabled 时当前额度未知或不可用。shared 是整组共用，不能逐模型累加。seconds_left 为重置剩余秒数。",
         }
         return data, json.dumps(data, ensure_ascii=False)
     end = dt.date.fromisoformat(args["to"]) if args.get("to") else dt.date.today()
@@ -185,6 +227,10 @@ def call(db, name, args):
                     "usd",
                     "unknown",
                     "latency",
+                    "price_source",
+                    "price_day",
+                    "price_tier",
+                    "unit_price",
                 )
             }
             for r in details(db, {**q, "limit": cap})["items"]

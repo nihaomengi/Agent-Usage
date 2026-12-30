@@ -21,6 +21,10 @@ create index if not exists byday on calls(day);
 create table if not exists scanned(path text primary key, size integer, modified integer, issues integer);
 create table if not exists preferences(k text primary key, v text);
 create table if not exists snapshots(name text primary key, payload text);
+create table if not exists ag_totals(sid text primary key,inp integer,out integer);
+create table if not exists ag_estimate(sid text primary key,at integer,usd real,sub real);
+create index if not exists by_session on calls(agent,sid,quality);
+create table if not exists source_status(k text primary key,at integer,status text);
 """
 BUILTIN = {"fx": 6.8, "budget": 0, "prices": {}}
 
@@ -47,7 +51,9 @@ def database():
     db = sqlite3.connect(home() / "ledger.sqlite", timeout=15, uri=True)
     db.row_factory = sqlite3.Row
     db.execute("pragma journal_mode=WAL")
-    db.executescript(SCHEMA)
+    from .prices import HISTORY
+
+    db.executescript(SCHEMA + HISTORY)
     return db
 
 
@@ -125,9 +131,22 @@ def normalize(r):
         raise ValueError("须有 agent、provider 和唯一 id")
     at = timestamp(r.get("timestamp", r.get("created", r.get("created_at"))))
     when = dt.datetime.fromtimestamp(at)
-    u = r.get("usage") or r.get("usageMetadata") or r
+    u = r.get("usage") or r.get("usageMetadata") or r.get("usage_metadata") or r
     if not isinstance(u, dict):
         raise ValueError("usage 无效")
+    if any(
+        k in u
+        for k in (
+            "promptTokenCount",
+            "prompt_token_count",
+            "input_token_count",
+            "thinking_tokens",
+            "cache_read_tokens",
+        )
+    ):
+        from .google_usage import google_tokens
+
+        u = google_tokens(u)
     ci = u.get("input_tokens_details") or u.get("prompt_tokens_details") or {}
     co = u.get("output_tokens_details") or u.get("completion_tokens_details") or {}
     read = count(
@@ -230,7 +249,19 @@ def bridge_path():
 def view(db):
     """保留 Codex Usage 的原始去重口径。只读挂载期间不重复计算原始 JSONL。"""
     proxy = config().get("cc_proxy")
-    db.execute("create temp view incoming as select * from calls")
+    # 同一会话混用了两种采集方式时取覆盖量较多的一种，数量相等时用有明细的来源。
+    # 缺少会话 ID 时不能把不相关的请求归到同一个会话。
+    db.execute("""create temp view local_calls as
+        with totals as (select agent,sid,
+            sum(case when quality in ('agy-status','gemini-command') then inp+out else 0 end) sampled,
+            sum(case when quality in ('agy-result','gemini-log') then inp+out else 0 end) detailed
+            from calls where sid!='' and quality in ('agy-status','agy-result','gemini-command','gemini-log')
+            group by agent,sid)
+        select a.* from calls a left join totals t on a.agent=t.agent and a.sid=t.sid
+        where t.sid is null or a.quality not in ('agy-status','agy-result','gemini-command','gemini-log')
+           or (a.quality in ('agy-status','gemini-command') and t.sampled>t.detailed)
+           or (a.quality in ('agy-result','gemini-log') and t.detailed>=t.sampled)""")
+    db.execute("create temp view incoming as select * from local_calls")
     if proxy:
         # 使用本地明确列出的客户端，排除 CC Switch 从 JSONL 回填的所有会话。
         # 旧版 Codex 等输入只含缓存读，新格式可能还含写入，最终统一到输入含缓存的口径。
@@ -246,7 +277,7 @@ def view(db):
         db.commit()
         db.execute("drop view temp.incoming")
         db.execute(
-            """create temp view incoming as select * from calls
+            """create temp view incoming as select * from local_calls
           union all select l.request_id,'CC · '||l.app_type,coalesce(nullif(p.name,''),l.provider_type,'API'),
           l.created_at,date(l.created_at,'unixepoch','localtime'),strftime('%H',l.created_at,'unixepoch','localtime'),
           '未归属',coalesce(l.session_id,''),coalesce(nullif(l.model,''),l.request_model,'未知模型'),'main','standard',
@@ -298,9 +329,24 @@ def price(row, rates):
     if row["reported"] is not None:
         return row["reported"], 0, [0] * 4, 0
     key, mode = row["model"], row["mode"]
-    if key not in rates:
-        key = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", key)
-    rate = rates.get(key)
+    if hasattr(rates, "resolve"):
+        from .prices import input_band
+
+        rate, _, _, _ = rates.resolve(
+            key,
+            row["provider"],
+            row["day"],
+            row["high"] if "high" in row.keys() else input_band(row["inp"]),
+        )
+    else:
+        if key not in rates:
+            key = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", key)
+        rate = rates.get(key)
+    key = (
+        re.sub(r"-\d{4}-\d{2}-\d{2}$", "", key)
+        if (key, mode) not in MULTIPLIERS
+        else key
+    )
     mult = MULTIPLIERS.get((key, mode)) if mode in ("fast", "ultrafast") else 1
     counts = (
         row["inp"] - row["cache"] - row["writing"],

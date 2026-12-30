@@ -57,6 +57,9 @@ class Fixture(unittest.TestCase):
         self.sources = {
             k: str(self.root / k) for k in ("codex", "claude", "gemini", "openclaw")
         }
+        from usage.adapters import defaults
+
+        self.sources.update({k: False for k in defaults()})
         self.configure()
         self.db = database()
         self.addCleanup(self.db.close)

@@ -290,8 +290,8 @@ function chrome() {
       : btn(
           "refresh",
           icon("refresh") + (state.page === "quota" ? "查询账户" : ""),
-          "刷新数据",
-          "box square",
+          state.page === "quota" ? "查询已配置的账户" : "刷新数据",
+          state.page === "quota" ? "box" : "box square",
         )) +
     (isReport()
       ? btn("export", icon("down"), "导出当前表格 CSV", "box square")
@@ -544,7 +544,9 @@ const qval = (q, v) =>
   v == null ? "—" : n(v) + (q.unit === "%" ? "%" : " " + q.unit);
 const expired = (q) => q.reset && q.reset * 1000 <= Date.now();
 function quotaOverview() {
-  const list = quotas.items;
+  const list = quotas.items.filter(
+    (q) => !q.disabled && (q.remaining != null || q.used != null),
+  );
   const q = list.find((v) => v.kind === "window" && !expired(v)) || list[0];
   const title = `<div class="cardhead"><h2>额度监测</h2>${btn("nav", "全部 " + icon("right"), "查看额度与账单", "link", "quota")}</div>`;
   if (!q)
@@ -770,27 +772,139 @@ function play() {
     if (index === frames.length - 1) stop();
   }, 1250 / state.speed);
 }
+let quotaSearch = "",
+  quotaType = "all";
+// 状态行独立写入账本。停留在额度页时只轮询本机快照，不额外访问供应商。
+setInterval(async () => {
+  if (state.page !== "quota" || document.hidden) return;
+  try {
+    const next = await api("quotas");
+    if (state.page !== "quota" || !$("quotaCards")) return;
+    quotas = next;
+    $("quotaCards").innerHTML = quotaCards();
+    if ($("providerLines")) $("providerLines").innerHTML = providerRows();
+  } catch {
+    /* 服务重启期间保留最后一次成功的画面。 */
+  }
+}, 30000);
+// 只凭服务器给出的重置时刻倒计时。过期后保留采样值，等待供应商再次确认。
+function countdown(at) {
+  const left = Math.ceil(at - Date.now() / 1000);
+  if (left <= 0) return "已到期 · 等待刷新";
+  const h = Math.floor(left / 3600);
+  const clock = [h % 24, Math.floor(left / 60) % 60, left % 60]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+  return (h >= 24 ? Math.floor(h / 24) + " 天 " : "") + clock;
+}
+function quotaCards() {
+  const filtered = quotas.items.filter(
+    (q) =>
+      (quotaType === "all" ||
+        (quotaType === "other" ? !q.source : q.source === quotaType)) &&
+      ([q.name, q.source, q.group, q.bucket, ...(q.models || [])]
+        .join(" ")
+        .toLowerCase()
+        .includes(quotaSearch.toLowerCase().trim()) ||
+        (q.shared &&
+          !q.models?.length &&
+          ((q.bucket?.startsWith("gemini-") && /^gemini-/i.test(quotaSearch)) ||
+            (q.bucket?.startsWith("3p-") &&
+              /^(claude|gpt)-/i.test(quotaSearch))))),
+  );
+  return (
+    filtered
+      .map((q) => {
+        const v = q.remaining ?? q.used,
+          old = expired(q),
+          missing = q.disabled || v == null;
+        const ratio = q.limit && !missing ? v / q.limit : null;
+        const color =
+          old || missing
+            ? "var(--quiet)"
+            : q.remaining == null
+              ? "var(--blue)"
+              : ratio != null && ratio < 0.2
+                ? "#ed8740"
+                : "#19ad8b";
+        const tag = q.disabled
+          ? "暂不可用"
+          : old
+            ? "已过重置时间"
+            : q.shared
+              ? "共享额度"
+              : q.source === "Gemini CLI"
+                ? "模型额度"
+                : {
+                    balance: "可用余额",
+                    window: "周期额度",
+                    cost: "账单费用",
+                    budget: "本地预算",
+                  }[q.kind];
+        const rows = [
+          ...(q.models?.length && q.shared
+            ? [["适用模型", q.models.join("、")]]
+            : []),
+          ...(q.amount != null
+            ? [["剩余数量", n(q.amount) + " " + q.amount_unit]]
+            : []),
+          ...(q.limit != null && !missing
+            ? [["已用 / 总额", qval(q, q.used) + " / " + qval(q, q.limit)]]
+            : []),
+          ...(q.kind === "window"
+            ? [
+                [
+                  "重置时间",
+                  q.reset
+                    ? new Date(q.reset * 1000).toLocaleString("zh-CN", {
+                        hour12: false,
+                      })
+                    : "来源未提供",
+                ],
+              ]
+            : []),
+          ["采样时间", dateTime(q.at)],
+        ];
+        return `<section class="card quota-card" style="--accent:${color}"><div class="spread"><h2>${esc(q.name)}</h2><span class="pill ${old ? "warn" : ""}">${tag}</span></div>
+    <span class="quantity">${esc(missing ? "—" : qval(q, v))}<small>${missing ? "暂无数值" : old ? "上次记录 · 当前值未知" : q.remaining != null ? "剩余" : "已使用"}</small></span>
+    ${ratio != null ? meter(ratio, color) : ""}
+    ${q.reset ? `<div class="resetline"><span>距重置</span><b data-reset="${q.reset}">${countdown(q.reset)}</b></div>` : ""}
+    ${pairList(rows)}<small>${esc(q.note || q.bucket || "")}</small></section>`;
+      })
+      .join("") ||
+    `<div class="card">${empty("没有匹配的额度", quotaSearch ? "可尝试模型系列、供应商或窗口名称。" : "登录对应客户端后查询账户，也可导入官方额度快照。")}</div>`
+  );
+}
 function quotaPage() {
   return (
     (info.errors.length
       ? `<div class="notice">${esc(info.errors.join(" / "))}</div>`
       : "") +
-    `<div class="grid2">${
-      quotas.items
-        .map((q) => {
-          const v = q.remaining ?? q.used;
-          return `<section class="card quota-card"><div class="spread"><h2>${esc(q.name)}</h2><span class="pill ${expired(q) ? "warn" : ""}">${expired(q) ? "已过重置时间" : { balance: "可用余额", window: "周期额度", cost: "账单费用", budget: "本地预算" }[q.kind]}</span></div><span class="quantity">${esc(qval(q, v))}<small>${expired(q) ? "上次记录 · 当前值未知" : q.remaining != null ? "剩余" : "已使用"}</small></span>${q.limit ? meter(v / q.limit, "#19b38e") : ""}${pairList([["已用", qval(q, q.used)], ["总额", qval(q, q.limit)], ["采样时间", dateTime(q.at)], ...(q.reset ? [["重置时间", dateTime(q.reset)]] : [])])}<small>${esc(q.note)}</small></section>`;
-        })
-        .join("") ||
-      `<div class="card">${empty("还没有可用的额度", "可以从本地日志、供应商 API 或自定义上报获取。")}</div>`
-    }</div><section class="card"><div class="cardhead"><h2>供应商查询</h2>${btn("nav", "设置月度预算", "", "link", "settings")}</div>${providerRows()}<p class="sub">使用专用环境变量配置凭据并重启程序，点击「查询账户」更新快照。未提供额度接口时仅显示可查的费用。预算只作本机分析，不会限制供应商调用。</p></section>`
+    `<section class="card"><div class="cardhead flexible"><h2>模型与额度窗口</h2><div class="controls">
+  ${select("quotaType", { all: "全部来源", "Gemini CLI": "Gemini CLI", Antigravity: "Antigravity", other: "其他账户" }, quotaType, "筛选额度来源")}
+  <input id="quotaSearch" type="search" value="${esc(quotaSearch)}" aria-label="搜索额度" placeholder="搜索模型或额度组"></div></div>
+  <small>相同额度池只展示一次。重置时间使用本机时区，已过期的快照需要重新查询。</small></section>
+  <div id="quotaCards" class="grid2">${quotaCards()}</div>
+  <section class="card"><div class="cardhead"><h2>供应商查询</h2>${btn("nav", "设置月度预算", "", "link", "settings")}</div><div id="providerLines">${providerRows()}</div>
+  <p class="sub">Antigravity 需登录官方 agy CLI。Gemini CLI 使用 Code Assist 项目和 OAuth 访问令牌。完成设置后点击「查询账户」。可在接入中心导入官方 JSON，或用状态行采集额度。套餐共享额度无法拆成独立模型余额。</p></section>`
   );
 }
+setInterval(() => {
+  if (state.page !== "quota") return;
+  for (const el of document.querySelectorAll("[data-reset]")) {
+    const val = countdown(Number(el.dataset.reset));
+    if (val.startsWith("已到期") && !el.textContent.startsWith("已到期")) {
+      $("quotaCards").innerHTML = quotaCards();
+      break;
+    }
+    el.textContent = val;
+  }
+}, 1000);
 function providerRows() {
   return quotas.providers
     .map(
       (p) =>
-        `<div class="item"><div><b>${esc(p.name)}</b><small>${esc(p.variable)}</small></div><span class="pill ${p.connected ? "ok" : ""}">${p.connected ? "已设置密钥" : "未配置"}</span></div>`,
+        `<div class="item"><div><b>${esc(p.name)}</b><small>${esc(p.variable)}</small></div><span class="pill ${p.connected ? (["查询失败", "待登录"].includes(p.state) ? "warn" : "ok") : ""}">${p.connected ? p.state || "已配置" : "未配置"}</span></div>`,
     )
     .join("");
 }
@@ -800,14 +914,22 @@ function sourcePage() {
     claude: "Claude Code",
     gemini: "Gemini CLI",
     openclaw: "OpenClaw",
+    antigravity: "Antigravity",
+    agy: "Antigravity CLI",
+    opencode: "OpenCode",
+    pi: "Pi",
+    cline: "Cline",
+    roo: "Roo Code",
+    kilo: "Kilo Code",
+    inbox: "第三方导入 / Cursor CSV",
   };
-  return `<div class="grid2"><section class="card"><div class="cardhead"><h2>本机数据源</h2>${btn("refresh", "立即扫描", "", "link")}</div>${info.sources.map((s) => `<div class="item"><div><b>${names[s.source]}</b><small>${s.bridge ? "Codex Usage 只读账本 + 额度快照" : s.exists ? n(s.files) + " 个日志文件 · 本轮新增 " + n(s.added) : "未发现本地日志目录"}${s.issues ? " · " + n(s.issues) + " 项异常" : ""}</small></div><span class="pill ${s.issues ? "warn" : s.exists || s.bridge ? "ok" : ""}">${s.bridge ? "已连接" : s.exists ? "本机采集" : "未接入"}</span></div>`).join("") || "正在扫描…"}<p class="sub">每 2 分钟检查本机变化。只读账本的更新依赖原有统计服务。</p></section>
+  return `<div class="grid2"><section class="card"><div class="cardhead"><h2>本机数据源</h2>${btn("refresh", "立即扫描", "", "link")}</div>${info.sources.map((s) => `<div class="item"><div><b>${names[s.source]}</b><small>${s.bridge ? "Codex Usage 只读账本 + 额度快照" : s.exists ? (s.index ? "索引 " + n(s.index.sessions) + " 个会话 · " : "") + n(s.files) + " 个日志文件 · 本轮新增 " + n(s.added) : "未发现本地日志目录"}${s.issues ? " · " + n(s.issues) + " 项异常" : ""}</small></div><span class="pill ${s.issues ? "warn" : s.exists || s.bridge ? "ok" : ""}">${s.bridge ? "已连接" : s.exists ? "本机采集" : "未接入"}</span></div>`).join("") || "正在扫描…"}<p class="sub">每 2 分钟检查本机变化。Antigravity 桌面索引只统计会话和步骤。Token 通过状态行、最终用量或 SDK 采集。</p></section>
  <section class="card"><div class="cardhead"><h2>接入 Agent 插件</h2>${btn("copy", icon("copy") + "复制配置", "", "link")}</div>${select("client", Object.fromEntries(Object.keys(info.plugin).map((k) => [k, k])), state.plugin, "选择客户端")}<pre id="snippet">${esc(info.plugin[state.plugin])}</pre><small>将配置合并到对应客户端的 MCP 设置中。重载客户端后，试试「用 agent_usage_dashboard 展示本周模型费用」。插件查询账本，采集另由日志或上报接口完成。</small></section></div>
  <section class="card"><div class="cardhead"><h2>第三方 API 与自建 Agent</h2>${btn("import", icon("plus") + "导入 JSON / JSONL", "", "primary")}<input id="upload" type="file" accept=".json,.jsonl"></div>
  <p>使用 Python 或 JavaScript 采集插件，也可通过本机 HTTP 接口上报用量。请求头使用 Bearer 写入令牌。只提交计量信息，勿包含对话正文、密钥或用户身份信息。</p>
  <pre>POST ${location.origin}/v1/events
 ${esc(JSON.stringify({ id: "req-001", agent: "Studio", provider: "My API", project: "Demo", session_id: "session-a", timestamp: new Date().toISOString(), model: "model-v1", usage: { input_tokens: 800, cached_input_tokens: 550, output_tokens: 110 }, cost_usd: 0.0028, latency_ms: 630 }, null, 2))}</pre>
- <p class="sub">额度上报使用 /v1/quota。令牌保存在本机数据目录的 ingest.token，连接信息由 config.json 管理。</p><code>${esc(info.data_dir)}</code></section><section class="card"><h2>供应商接口</h2>${providerRows()}${btn("nav", "查看额度与账单 " + icon("right"), "", "link", "quota")}</section>`;
+ <p class="sub">可将 Cursor CSV 放在数据目录的 inbox 文件夹。OTLP/HTTP JSON 使用 /v1/traces，额度上报使用 /v1/quota。令牌保存在本机数据目录的 ingest.token，连接信息由 config.json 管理。</p><code>${esc(info.data_dir)}</code></section><section class="card"><h2>供应商接口</h2>${providerRows()}${btn("nav", "查看额度与账单 " + icon("right"), "", "link", "quota")}</section>`;
 }
 const input = (label, key, value, type = "number", extra = "") =>
   `<label class="field">${esc(label)}<input type="${type}" id="${key}" value="${esc(value)}" ${extra}></label>`;
@@ -817,18 +939,54 @@ function settings() {
  ${input("折算汇率 · 1 美元对应人民币", "fx", prefs.fx)}${input("月度预算 · 美元，0 表示关闭", "budget", prefs.budget)}${btn("save", "保存设置", "", "primary")}<p class="sub">汇率为手动设置。预算按本机自然月汇总，包含估算，所有 Agent 共用。</p></section>
  <section class="card"><h2>添加或调整单价</h2><p class="sub">每百万 Token 的美元单价。模型名精确匹配，手工单价作用于全部历史的估算部分。</p>${input("模型名称", "priceName", "", "text", 'list="models" placeholder="输入或选择模型"')}<datalist id="models">${[...new Set([...Object.keys(info.catalog), ...Object.keys(prefs.prices), ...(doc?.groups.model.map((r) => r.key) || [])])].map((k) => `<option value="${esc(k)}"></option>`).join("")}</datalist>
  <div class="pair">${["普通输入", "缓存读取", "缓存写入", "输出"].map((k, i) => input(k, "price" + i, "")).join("")}</div><div class="controls">${btn("savePrice", "保存单价", "", "primary")}${btn("resetPrice", "移除覆盖", "", "box")}</div></section></div>
- <section class="card tablecard"><div class="cardhead"><h2>模型价格表</h2><small>内置参考日期 ${info.catalog_date} · USD / 1M</small></div><div class="hscroll"><table><thead><tr><th>模型名称</th><th>普通输入</th><th>缓存读取</th><th>缓存写入</th><th>输出</th><th>来源</th></tr></thead><tbody>${Object.entries(
-   { ...info.catalog, ...prefs.prices },
- )
+ <section class="card tablecard"><div class="cardhead flexible"><h2>模型价格表</h2><div class="controls">
+ <input id="priceSearch" type="search" aria-label="搜索模型单价" placeholder="搜索平台或模型" value="${esc(quoteTerm)}">${btn("syncPrices", "立即更新", "", "box")}</div></div>
+ <div class="priceSources">${info.price_status
    .map(
-     ([k, v]) =>
-       `<tr data-do="price" tabindex="0" data-value="${esc(k)}"><td>${esc(k)}</td>${v.map((x) => `<td>${esc(x ?? "—")}</td>`).join("")}<td>${Object.hasOwn(prefs.prices, k) ? "手动" : "内置"}</td></tr>`,
+     (
+       p,
+     ) => `<div><div class="spread"><b>${esc(p.source)}</b><span class="pill ${p.error ? "warn" : p.success ? "ok" : ""}">${p.error ? "待重试" : p.success ? n(p.count) + " 条" : "待同步"}</span></div>
+ <small>${p.success ? "最近成功 " + dateTime(p.success) : "每天自动检查"}${p.error ? " · " + esc(p.error) : ""}</small></div>`,
    )
-   .join("")}</tbody></table></div></section>`;
+   .join("")}</div>
+ <p class="sub">单位为美元 / 百万 Token。点击行编辑单价。上报费用优先，其次为手工单价、网站快照和内置参考价。缺价保留为空，网络中断时继续使用已保存的报价。</p>
+ <div id="quoteList" aria-live="polite"></div></section>`;
+}
+let quoteTerm = "",
+  quotePage = [],
+  quoteOffset = 0,
+  quoteSeq = 0,
+  quoteTimer;
+async function refreshPrices() {
+  const seq = ++quoteSeq,
+    result = await api(
+      "prices?" + query({ q: quoteTerm, offset: quoteOffset }),
+    );
+  if (seq !== quoteSeq || !$("quoteList")) return;
+  quotePage = result.items;
+  const cells = (row) => row.map((x) => `<td>${esc(x ?? "—")}</td>`).join("");
+  $("quoteList").innerHTML =
+    `<div class="hscroll"><table><thead><tr><th>模型名称</th><th>普通输入</th><th>缓存读取</th><th>缓存写入</th><th>输出</th><th>来源 / 版本</th></tr></thead><tbody>${quotePage
+      .map(
+        (r) =>
+          `<tr data-do="price" tabindex="0" data-value="${esc(r.model)}"><td>${esc(r.model)}</td>${cells(r.price)}<td>${esc(r.source)} <small>${esc(r.day || "")}</small></td></tr>` +
+          Object.entries(r.tiers || {})
+            .map(
+              ([threshold, tier]) =>
+                `<tr class="tier"><td>输入 &gt; ${n(threshold)} Token</td>${cells(tier)}<td>长上下文</td></tr>`,
+            )
+            .join(""),
+      )
+      .join("")}</tbody></table></div>
+ <div class="pager"><span>${result.total ? n(quoteOffset + 1) + " – " + n(quoteOffset + quotePage.length) + " / " + n(result.total) : "没有匹配的报价"}</span>
+ ${quoteOffset ? btn("pricesPage", "上一页", "", "box", "-50") : ""}${quoteOffset + 50 < result.total ? btn("pricesPage", "下一页", "", "box", "50") : ""}</div>`;
 }
 function fillPrice(name) {
   $("priceName").value = name;
-  const row = info.prefs.prices[name] || info.catalog[name];
+  const row =
+    info.prefs.prices[name] ||
+    quotePage.find((r) => r.model === name)?.price ||
+    info.catalog[name];
   for (let i = 0; i < 4; i++) $("price" + i).value = row?.[i] ?? "";
 }
 function render() {
@@ -838,6 +996,8 @@ function render() {
     v.innerHTML = { quota: quotaPage, source: sourcePage, settings }[
       state.page
     ]();
+    if (state.page === "settings")
+      refreshPrices().catch((e) => toast(e.message));
     return;
   }
   if (!doc.summary.requests) {
@@ -956,6 +1116,38 @@ function promptRequest(t) {
         t.unknown && !t.usd ? "未计价" : money(t.usd, true),
       ],
       ["未计价 Token", n(t.unknown)],
+      [
+        "计价来源",
+        [
+          t.price_source,
+          t.reported == null ? t.price_day : "",
+          t.reported == null && t.price_tier ? "输入 > " + n(t.price_tier) : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ],
+      ...(t.unit_price && t.reported == null
+        ? [
+            [
+              "单价 · 输入 / 读 / 写 / 输出",
+              t.unit_price.map((x) => x ?? "—").join(" / ") + " USD / 1M",
+            ],
+          ]
+        : []),
+      ...(t.session_estimate
+        ? [
+            [
+              "官方会话估价 · 含子任务",
+              money(t.session_estimate.usd, true) + " · 仅供核对",
+            ],
+            ...(t.session_estimate.sub != null
+              ? [["其中子任务", money(t.session_estimate.sub, true)]]
+              : []),
+          ]
+        : []),
+      ...(t.quality === "agy-status"
+        ? [["采集方式", "状态行累计差额 · 缓存与思考未细分"]]
+        : []),
       [
         "状态 / 延迟",
         t.status +
@@ -1282,6 +1474,29 @@ async function act(el) {
       await load(true);
       toast("设置已保存");
       return;
+    case "syncPrices": {
+      el.disabled = true;
+      el.textContent = "更新中…";
+      try {
+        const updates = await api("prices", {});
+        info.price_status = updates;
+        if (state.page === "settings") render();
+        toast(
+          updates.some((v) => v.error)
+            ? "部分网站未更新，已保留旧价"
+            : "价目表已同步",
+        );
+      } finally {
+        el.disabled = false;
+        el.textContent = "立即更新";
+      }
+      return;
+    }
+    case "pricesPage":
+      quoteOffset = Math.max(0, quoteOffset + Number(v));
+      await refreshPrices();
+      $("priceSearch")?.scrollIntoView({ block: "center" });
+      return;
     case "price":
       fillPrice(v);
       $("priceName").focus();
@@ -1335,6 +1550,19 @@ document.addEventListener("keydown", (e) => {
     act(e.target).catch((e) => toast(e.message));
 });
 document.addEventListener("input", (e) => {
+  if (e.target.id === "quotaSearch") {
+    quotaSearch = e.target.value;
+    $("quotaCards").innerHTML = quotaCards();
+  }
+  if (e.target.id === "priceSearch") {
+    quoteTerm = e.target.value;
+    quoteOffset = 0;
+    clearTimeout(quoteTimer);
+    quoteTimer = setTimeout(
+      () => refreshPrices().catch((e) => toast(e.message)),
+      220,
+    );
+  }
   if (e.target.id === "find") {
     state.search = e.target.value;
     state.pageNo = 0;
@@ -1350,6 +1578,10 @@ document.addEventListener("change", async (e) => {
   const id = e.target.id,
     v = e.target.value;
   try {
+    if (id === "quotaType") {
+      quotaType = v;
+      $("quotaCards").innerHTML = quotaCards();
+    }
     if (id === "client") {
       state.plugin = v;
       $("snippet").textContent = info.plugin[v];
@@ -1380,7 +1612,9 @@ document.addEventListener("change", async (e) => {
             .map((s) => JSON.parse(s))
         : JSON.parse(raw);
       const res = await api("import", input);
-      toast(`新增 ${res.inserted} 条，跳过 ${res.duplicates} 条重复记录`);
+      toast(
+        `新增 ${res.inserted} 条，跳过 ${res.duplicates} 条重复记录，额度快照 ${res.snapshots || 0} 条`,
+      );
       await load(true);
     }
   } catch (e) {

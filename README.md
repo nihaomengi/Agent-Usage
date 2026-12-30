@@ -18,6 +18,35 @@
 - **动态排行** 按小时、天或月累计播放前十名，支持暂停、重播、拖动和 0.5 至 4 倍变速。右上角下载当前明细、透视表或逐帧排名 CSV。表格搜索只影响当前列表和它的导出。
 - **额度与账单** 显示数据来源、采样时间和已知的重置时间。超过重置时间的旧快照会标记过期。本机自然月预算和供应商账户独立于图表日期。
 
+## v1.1 额度与费用
+
+### Gemini
+
+- Gemini CLI 自动读取 `~/.gemini/tmp/*/chats` 的旧 JSON 和逐行 JSONL。消息重写会按消息 ID 去重。没有本地会话的电脑可在「接入中心」导入带时间戳的 API 记录，或使用下方的采集命令。支持 `usageMetadata`、`usage_metadata` 和 CLI 的 `stats.models`。缓存读属于输入，工具提示计入输入，思考计入输出。
+- 「额度与账单 → 查询账户」使用 [Gemini CLI 的 Code Assist 接口](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts)。给 Agent Usage 进程设置 `AGENT_USAGE_GEMINI_PROJECT` 和短期 `AGENT_USAGE_GEMINI_ACCESS_TOKEN`，过期后由使用者更新。项目必须具备对应权限。也可导入带 `buckets` 的接口结果。界面分别展示模型、数量或百分比、采样时间、重置时间，缺少的字段保持未知。这个接口属于 CLI 内部协议，可能随版本变化。
+- [Gemini API](https://ai.google.dev/gemini-api/docs/rate-limits) 的 API Key 可用于自己的应用调用模型。Agent Usage 只需要调用返回的计量字段。这里的用量估价与 Code Assist 订阅、AI Studio 的项目限额属于不同口径，不能用一个接口推算另一个账户的余额。
+
+### Antigravity
+
+1. 安装 [Google 官方 CLI](https://antigravity.google/docs/cli/) 并运行 `agy login`。若安装在非标准位置，在本机 `data/config.json` 添加键 `agy_path` 指向 agy 的绝对路径，或通过 `AGENT_USAGE_AGY` 指定。可用 `google_account_alias` 为后续主动查询和状态行快照设置不含个人信息的别名。
+2. 「查询账户」仅调用 [agy usage --json](https://antigravity.google/docs/cli/commands/usage/)，不发起付费模型对话。也可以导入该命令的 JSON。支持按模型组查看 5 小时、周或接口给出的其他窗口，显示剩余百分比、次数、重置时间和倒计时。一个共享池展示一次。部分套餐、API Key 登录方式不提供账户配额。查询失败时保留旧快照并标记状态。过期后需重新查询。
+3. 合并 `antigravity-settings.json` 中的 `statusLine` 到 `~/.gemini/antigravity-cli/settings.json`，已有自定义状态行时请先保留原命令。它按[官方状态行协议](https://antigravity.google/docs/cli/statusline/)读取会话累计输入和输出，只写入增量，归到采样时模型。中途接入时此前用量集中到首个快照，缺少的缓存、推理拆分无法复原。逐条详情中可核对官方累计会话估价，含子任务，独立展示以防重复计费。
+4. 桌面端及 CLI 会话索引只显示会话和步骤数。提供 usage 的 transcript 或 `usage/*.json[l]` 文件才可记入账本。对于没有明文计量的会话，请用状态行、SDK 或最终结果。CLI [流式 JSON](https://antigravity.google/docs/cli/headless/) 只取最后的 result。混用状态行与最终结果或 Gemini 汇总与本机原始日志时，同一会话选择覆盖 Token 更多的来源，相同时优先明细。不同导出可能各缺部分轮次，宜固定一种主采集方式。
+
+以下命令从文件读取已完成的计量输出，无需重跑模型。把示例模型替换为实际模型。原记录没有时间时，`capture` 使用采集时刻。请使用 UTF-8。文件导入保留已有时间戳。
+
+```cmd
+agent-usage.exe capture --agent Antigravity --model gemini-2.5-pro --project Demo < agy-result.json
+agent-usage.exe capture --agent "Gemini CLI" --project Demo < gemini-result.json
+agent-usage.exe prices --force
+```
+
+### 每日模型价格
+
+工作台启动时按本机自然日检查 [LiteLLM](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)、[models.dev](https://models.dev/api.json) 和 [OpenRouter](https://openrouter.ai/api/v1/models)。只下载公开目录，不提交本机模型列表、会话或密钥。后续每半小时检查，成功的来源当天跳过，失败的来源至少间隔一小时重试。关闭工作台后仍需定时检查的 Windows 用户，可在解压目录用 PowerShell 执行 `.\install_daily.ps1`，以当前用户创建 `Agent Usage - Daily prices` 任务，登录期间每天 09:15 检查，错过后补跑。任务调用 `agent-usage.exe prices`，默认写入该程序旁的 data 目录。可在任务计划程序中停用。`AGENT_USAGE_OFFLINE=1` 关闭工作台内的后台价格请求，手动命令与计划任务独立。
+
+「偏好设置」可按平台或模型搜索、翻页、手工更正和立即更新。「用量记录」显示价格来源、版本日期和每百万 Token 单价。首次更新前已有的内置旧模型保留原有计价方式，其他早期记录使用最早可用的参考快照。之后按本地账本日期匹配最近的历史版本。同一天重新抓取会修订当日快照。按每条记录输入量匹配价目提供的上下文分档，整场汇总或状态行增量无法保证与逐请求估价完全一致。OpenRouter 路由优先用自身报价。不同地区、图片、音频、搜索、存储、折扣、订阅和税费可能另计。手工单价会覆盖该模型的历史估价。上报金额优先。请用供应商账单核对实际扣款。
+
 ## 插件接入
 
 `agent-usage.exe bundle` 与 `Setup-Plugins.cmd` 生成同一套以实际可执行文件为目标的配置，不修改客户端。如果移动了程序，重新生成并更新对应条目。也可以在工作台「接入中心」选择客户端并复制当前配置。
@@ -25,7 +54,10 @@
 | 客户端 | 生成的文件 | 使用方式 |
 | --- | --- | --- |
 | Codex | `codex.toml` | 将单个 `mcp_servers.agent-usage` 段合并到所用配置 |
-| Claude Code、Cursor、Gemini CLI 等 | `mcp.json` | 在已有 `mcpServers` 对象中增加 `agent-usage` |
+| Gemini CLI | `gemini-settings.json` | 合并到 `~/.gemini/settings.json` 的 `mcpServers` |
+| Antigravity | `antigravity-mcp_config.json` | 合并到 `~/.gemini/config/mcp_config.json` 的 `mcpServers` |
+| Antigravity CLI | `antigravity-settings.json` | 可选的状态行采集，与 MCP 查询独立 |
+| Claude Code、Cursor 等 | `mcp.json` | 在已有 `mcpServers` 对象中增加 `agent-usage` |
 | VS Code | `vscode.json` | 合并到 MCP 设置的 `servers` |
 | OpenCode | `opencode.json` | 合并到 `mcp`，保留已有服务 |
 | CC Switch | `cc-switch.json` | 在 MCP 新增页使用此 stdio 配置，自选分发目标 |
@@ -42,7 +74,7 @@
 | `agent_usage_table` | Markdown 排行及结构化数据，维度可选 `agent/provider/model/project/session/role/mode` |
 | `agent_usage_session` | 传入上述会话表中的短编号及相同日期范围，获取逐条明细 |
 | `agent_usage_trend` | 单日 24 个小时，较长时段按天或月，默认最近 100 个时间点 |
-| `agent_usage_quota` | 最近采集的本机和供应商快照，不触发远程请求 |
+| `agent_usage_quota` | 最近采集的本机和供应商快照。可使用 `provider`、`model` 筛选，含共享组、重置倒计时及过期标志，不触发远程请求 |
 | `agent_usage_dashboard` | 支持 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/build) 时可加载交互卡片，其他客户端读取文本表格 |
 
 ## 接入范围与口径
@@ -51,17 +83,22 @@
 | --- | --- |
 | Codex | 默认扫描 `CODEX_HOME` 或 `~/.codex` 的 sessions、archived_sessions。读取 token_count 和 rate_limits，支持 .jsonl.zst。直读模式用最后一次请求量及累计量去重，缺失历史、分叉、压缩或重放可能导致偏差。已有 Codex Usage 账本时优先配置只读模式。 |
 | Claude Code | `~/.claude/projects` 下的 JSONL，按消息和请求标识去重，合并普通输入和缓存的各项计数。 |
-| Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json` 的 Gemini 消息 tokens。 |
+| Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json` 及新版 JSONL 的 Gemini 消息 tokens。 |
+| Antigravity | `~/.gemini/antigravity` 和 `~/.gemini/antigravity-cli` 中的可用计量、状态行与最终结果，见上文。 |
+| OpenCode 与 Pi | `~/.local/share/opencode/opencode.db` 的助手消息与 `~/.pi/agent/sessions` 的逐条 usage。 |
+| Cline、Roo Code、Kilo Code | VS Code 的 globalStorage 下各扩展 tasks 目录内 `ui_messages.json` 中已完成的 API 统计。可通过 `sources` 修改路径。 |
+| Cursor 与外部导出 | 在数据目录新建 `inbox`，放入 Cursor 用量 CSV，或统一事件 JSON、JSONL 和 CSV。按文件大小和修改时间增量读取。 |
+| OpenTelemetry | 向 `/v1/traces` 发送 OTLP/HTTP JSON，使用本机写入令牌。按 traceId、spanId 去重，读取 gen_ai.usage.* 等计量属性，忽略 Agent、工具等父级汇总。暂不接收 Protobuf 或压缩请求。 |
 | OpenClaw | `~/.openclaw/agents/*/sessions/*.jsonl` 中带 usage 的助手消息。 |
 | CC Switch | 可选读取 4.0.18 的代理请求表，只取 `data_source=proxy`。排除会话导入与日汇总。按输入语义还原缓存，正数费用作为源端上报金额。 |
 | API、自建 Agent、第三方网关 | 本机 HTTP、Python / Node SDK、JSON 或 JSONL。兼容 OpenAI Chat 与 Responses、Anthropic Messages、Gemini usageMetadata 计量字段。其他格式先转成统一事件。 |
 | 封闭客户端 | 需要至少一种外部可用的日志、导出、接口或上报能力。只安装 MCP 查询插件不会赋予访问供应商内部账单的权限。 |
 
-**账本口径** 输入含缓存读取和写入，输出含推理，Token 总量为输入加输出。会话按 Agent、平台和会话 ID 联合去重，跨模型会话数不可相加。显式上报 `cost_usd` 优先，包括显式 0。其余按普通输入、缓存读、缓存写和输出四项单价估算，Codex 只读账本中已知的 fast、ultrafast 使用对应倍率。估算使用内置基础价或用户覆盖价，不模拟上下文分档、订阅抵扣、税费和折扣。未定价量单列，带星号的金额是已知小计。金额在汇总后折算。不同采集通道若没有共同的请求标识，不能自动识别重复来源，同一客户端请只指定一种主采集通道。
+**账本口径** 输入含缓存读取和写入，输出含推理，Token 总量为输入加输出。会话按 Agent、平台和会话 ID 联合去重，跨模型会话数不可相加。显式上报 `cost_usd` 优先，包括显式 0。其余按普通输入、缓存读、缓存写和输出四项单价估算，Codex 只读账本中已知的 fast、ultrafast 使用对应倍率。估算优先采用用户覆盖价，随后查每日价目和内置基础价。未定价量单列，带星号的金额是已知小计。金额在汇总后折算。不同采集通道若没有共同的请求标识，不能自动识别重复来源，同一客户端请只指定一种主采集通道。
 
 ## 额度与第三方接入
 
-工作台的「查询账户」与 `agent-usage.exe quota` 只查询已通过专用环境变量配置的提供商。请通过操作系统的私密环境配置设置并重启程序。不要把真实值放进仓库、报表、截图或插件清单。余额、组织累计费用、订阅可用百分比是独立指标，不能相加。
+工作台的「查询账户」与 `agent-usage.exe quota` 调用已发现或指定的 Google CLI，并查询已有专用环境变量的供应商。请通过操作系统的私密环境配置设置并重启程序。不要把真实值放进仓库、报表、截图或插件清单。余额、组织累计费用、订阅可用百分比是独立指标，不能相加。
 
 | 官方接口 | 专用环境变量 | 返回内容 |
 | --- | --- | --- |

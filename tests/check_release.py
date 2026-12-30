@@ -14,13 +14,26 @@ import zstandard
 
 
 def check(exe, root):
-    env = {**os.environ, "AGENT_USAGE_HOME": str(root), "PYTHONUTF8": "1"}
+    env = {
+        **os.environ,
+        "AGENT_USAGE_HOME": str(root),
+        "PYTHONUTF8": "1",
+        "AGENT_USAGE_OFFLINE": "1",
+    }
     config = {
         "sources": {
             "codex": str(root),
             "claude": False,
             "gemini": False,
             "openclaw": False,
+            "antigravity": False,
+            "agy": False,
+            "opencode": False,
+            "pi": False,
+            "cline": False,
+            "roo": False,
+            "kilo": False,
+            "inbox": False,
         }
     }
     (root / "config.json").write_text(json.dumps(config), "utf-8")
@@ -66,6 +79,21 @@ def check(exe, root):
         "mcpServers"
     ]["agent-usage"]
     assert Path(plug["command"]).resolve() == exe and plug["args"] == ["mcp"]
+    # 离线验收也要覆盖构建解释器依赖的 TLS 资源；联网验收单独运行 prices --force。
+    import ssl
+
+    denied = Path(ssl.__file__).with_name("codex-rejected-cas.pem")
+    if denied.exists():
+        assert (
+            exe.parent / "_internal" / denied.name
+        ).read_bytes() == denied.read_bytes()
+    for name in ("gemini-settings.json", "antigravity-mcp_config.json"):
+        conf = json.loads((root / "clients" / name).read_text("utf-8"))
+        assert conf["mcpServers"]["agent-usage"] == plug
+    status = json.loads(
+        (root / "clients/antigravity-settings.json").read_text("utf-8")
+    )["statusLine"]
+    assert status["stack_with_default"] and "agy-status" in status["command"]
     # 临时端口只用于本轮 HTTP 和 Node 插件验收，退出时只关闭本测试创建的子进程。
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -124,6 +152,46 @@ def check(exe, root):
             and api["summary"]["reported"] == 250000000
         )
         assert json.loads(get("api/quotas"))["items"][0]["remaining"] == 93
+        # 在另一天测试 Google 采集，不改变下方按固定日期核对的已知合计。
+        assert (
+            json.loads(get("api/prices?q=gemini-2.5-pro"))["items"][0]["tiers"][
+                "200000"
+            ][0]
+            == 2.5
+        )
+        ag = dict(
+            model={"id": "gemini-2.5-pro"},
+            conversation_id="test-agi",
+            context_window={"total_input_tokens": 54, "total_output_tokens": 6},
+            quota={"gemini-weekly": {"remaining_fraction": 0.47}},
+        )
+        for _ in range(2):
+            assert "60 Token" in cmd("agy-status", msgs=json.dumps(ag))
+        assert any(
+            r.get("remaining") == 47 and r.get("shared")
+            for r in json.loads(get("api/quotas"))["items"]
+        )
+        snap = json.loads(
+            get("api/report?from=2020-01-01&to=2099-01-01&agent=Antigravity")
+        )
+        assert snap["summary"]["tokens"] == 60
+        gem = {
+            "responseId": "g2",
+            "modelVersion": "gemini-2.5-pro",
+            "usageMetadata": {
+                "promptTokenCount": 10,
+                "thoughtsTokenCount": 3,
+                "candidatesTokenCount": 2,
+                "totalTokenCount": 15,
+            },
+        }
+        assert json.loads(cmd("capture", msgs=json.dumps(gem)))["inserted"] == 1
+        assert (
+            json.loads(
+                get("api/report?from=2020-01-01&to=2099-01-01&agent=Gemini%20API")
+            )["summary"]["tokens"]
+            == 15
+        )
         env.pop("AGENT_USAGE_TOKEN")
         q = {"from": "2026-03-14", "to": "2026-03-14"}
         ops = [

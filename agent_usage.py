@@ -3,19 +3,32 @@
 import argparse
 import contextlib
 import json
+import sys
 from pathlib import Path
 from usage import VERSION
-from usage.store import database, insert, view
-from usage import mcp, server, scan, quotas, report
+from usage.store import database, view
+from usage import mcp, server, scan, quotas, report, prices
 
 
 def main():
+    # Windows 打包版的重定向输出可能沿用系统代码页。Google 状态行、插件以及 JSON 都要求 UTF-8。
+    if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="Agent Usage · 本地用量和额度")
     ap.add_argument("--version", action="version", version=VERSION)
     cmd = ap.add_subparsers(dest="command")
     serve = cmd.add_parser("serve", help="启动面板")
     serve.add_argument("--port", type=int, default=server.PORT)
     serve.add_argument("--no-browser", action="store_true")
+    cmd.add_parser("prices", help="更新公开价格表").add_argument(
+        "--force", action="store_true"
+    )
+    cmd.add_parser("agy-status", help="从标准输入接收 Antigravity 官方状态行数据")
+    cap = cmd.add_parser(
+        "capture", help="从标准输入采集最终 JSON 或流式 JSONL 计量数据"
+    )
+    for flag in ("agent", "provider", "session-id", "project", "model"):
+        cap.add_argument("--" + flag, default="")
     for name in ("scan", "quota", "mcp", "config", "bundle"):
         cmd.add_parser(name)
     cmd.add_parser("import").add_argument("file", type=Path)
@@ -32,8 +45,30 @@ def main():
     if args.command == "mcp":
         return mcp.run()
     with contextlib.closing(database()) as db:
+        if args.command == "agy-status":
+            from usage.google_usage import statusline
+
+            print(statusline(db, json.loads(sys.stdin.buffer.read(2_000_000))))
+            return
+        if args.command == "capture":
+            from usage.adapters import ingest
+            import time
+
+            raw = sys.stdin.buffer.read().decode("utf-8-sig")
+            try:
+                body = json.loads(raw)
+            except json.JSONDecodeError:
+                body = [json.loads(s) for s in raw.splitlines() if s.strip()]
+            print(
+                json.dumps(
+                    ingest(db, body, {**vars(args), "timestamp": int(time.time())})
+                )
+            )
+            return
         if args.command == "scan":
             result = scan.scan(db)
+        elif args.command == "prices":
+            result = prices.update(db, args.force)
         elif args.command == "config":
             result = server.plugin_config()
         elif args.command == "bundle":
@@ -45,10 +80,9 @@ def main():
                 if args.file.suffix.lower() == ".jsonl"
                 else json.loads(raw)
             )
-            with db:
-                result = {
-                    "inserted": insert(db, rows if isinstance(rows, list) else [rows])
-                }
+            from usage.adapters import ingest
+
+            result = ingest(db, rows)
         else:
             view(db)
             if args.command == "quota":
