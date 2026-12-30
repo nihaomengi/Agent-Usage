@@ -2,6 +2,8 @@
 
 用量分析是 Windows 版 DeepSeek Harness 的原生侧栏插件。面板使用宿主的 React、插件管理器和已登录的本机连接。它在主窗口里显示账本，无需额外启动浏览器或监听端口，也不会替换 DeepSeek 的程序文件。
 
+> 项目署名「由gpt6.3astra生成」 · [引用与致谢](#引用与致谢)
+
 ## 使用
 
 - 在「插件 → 已安装插件」确认 **Agent Usage · 用量分析** 已开启，然后选择侧栏「用量分析」。若侧栏收起，可在「更多」中查找。
@@ -34,3 +36,8 @@ pwsh -NoProfile -File .\scripts\install_harness.ps1 -Plugin .\plugins\deepseek-h
 ## 数据边界
 
 宿主校验本机回环地址和 Harness 的所有者浏览器会话。网页请求需要同源，桌面端由受信的应用转发。没有通用命令执行、外部网址或账号写入接口。查询通过本机 Agent Usage 的标准输入输出通道完成。会话使用短编号，项目使用末级名称和短编号。不要把带有个人用量和模型信息的界面截图公开分享。
+
+## 引用与致谢
+
+- 本插件使用 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的[侧栏入口](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/ui-sidebar/README.zh.md)、[主面板接口](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/ui-layout/README.zh.md)和[本机 Web 服务](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/host/webserver/README.zh.md)，界面由宿主提供的 [React](https://react.dev/) 渲染。
+- 费用由 [Agent Usage 账本](https://github.com/nihaomengi/Agent-Usage#引用与致谢)提供。工作台的内置价目表引用了 [zJay26 / Codex Usage v3.0.0](https://github.com/zJay26/codex-usage/blob/v3.0.0/internal/pricing/catalog.json) 和 [BerriAI / LiteLLM](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) 的数据，保留 [Codex Usage contributors 的 MIT 许可](https://github.com/zJay26/codex-usage/blob/v3.0.0/LICENSE)和 [Berri AI 的许可](https://github.com/BerriAI/litellm/blob/main/LICENSE)。

@@ -2,6 +2,8 @@
 
 把不同 Agent 的用量、会话与费用放进一份本地账本。独立工作台提供交互图表，MCP 插件可以直接在客户端里查询同一份数据。Windows 版带有运行时，源码可用 Python 3.11 或 3.12 启动。
 
+> 项目署名「由gpt6.3astra生成」 · [引用与致谢](#引用与致谢)
+
 ## 四步开始
 
 1. 把整个 Windows 压缩包解压到可写目录，保留 `_internal`。双击 `Start.cmd`，在 [本机工作台](http://127.0.0.1:43821/) 使用。保留启动窗口，退出时在该窗口按 `Ctrl+C`。关闭网页不会关掉采集服务。
@@ -149,9 +151,9 @@ agent-usage.exe prices --force
 
 ## DeepSeek Harness 原生插件
 
-推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件 → 添加插件」中输入 [`dsh-agent-usage-panel@1.0.0`](https://www.npmjs.com/package/dsh-agent-usage-panel/v/1.0.0)，确认安装并启用。
+推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件 → 添加插件」中输入 [`dsh-agent-usage-panel@1.0.1`](https://www.npmjs.com/package/dsh-agent-usage-panel/v/1.0.1)，确认安装并启用。
 
-如需搜索安装，在「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.0/dsh-agent-usage-panel-1.0.0.tgz)。
+如需搜索安装，在「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.1/dsh-agent-usage-panel-1.0.1.tgz)。
 
 独立模式直接读取本机 Harness 会话。要复用本工作台的多 Agent 账本和额度快照，请参考 [Windows 绑定版](plugins/deepseek-harness/README.md)。两个面板只需启用一个，原有 MCP 工具可以同时保留。
 
@@ -287,4 +289,17 @@ python tests/check_release.py ./build/v1/dist/agent-usage/agent-usage.exe
 
 真实日志、生成的客户端配置、令牌和数据库不应进入版本控制。导出表格可能含项目路径与会话标识。程序只适合受信任的个人电脑，避免将本机端口转发到局域网或公网。程序未签名，不设置开机启动。工作台不加载外部前端资源。
 
-价格参考表沿用 [Codex Usage v3.0.0](https://github.com/zJay26/codex-usage/tree/v3.0.0) 的本地快照，原许可保存在 `licenses/codex-usage-MIT.txt`。插件协议参考 [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) 和 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/build)。
+## 引用与致谢
+
+感谢以下项目的作者与维护者。项目署名仅适用于本项目制作的内容，第三方组件和资料保留各自的署名与许可。
+
+| 来源 | 在 Agent Usage 中的用途 |
+| --- | --- |
+| [zJay26 / Codex Usage v3.0.0](https://github.com/zJay26/codex-usage/tree/v3.0.0) | [内置价目表](usage/catalog.json)沿用了[上游价格快照](https://github.com/zJay26/codex-usage/blob/v3.0.0/internal/pricing/catalog.json)的 17 条记录。可选账本桥接只读访问其 `usage_events` 表。原署名为 Copyright (c) 2026 Codex Usage contributors，保留 [MIT 许可全文](licenses/codex-usage-MIT.txt)。 |
+| [BerriAI / LiteLLM](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) | 内置的 11 条 Gemini 和 Claude 报价取自该价目表，各条记录保留来源链接。原署名为 Copyright (c) 2023 Berri AI，保留[上游许可全文](licenses/litellm-LICENSE.txt)。 |
+| [LiteLLM](https://github.com/BerriAI/litellm)、[models.dev](https://models.dev/api.json) 和 [OpenRouter](https://openrouter.ai/api/v1/models) | [每日价格更新](usage/prices.py)分别记录各来源的报价和快照日期。 |
+| [farion1231 / CC Switch](https://github.com/farion1231/cc-switch) | 可选读取代理请求记录，接入流程参考[客户端导入指南](https://github.com/farion1231/cc-switch/blob/main/docs/guides/deeplink-site-integration-guide-en.md)。 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | [Windows 绑定版](plugins/deepseek-harness/README.md)使用宿主提供的侧栏、主面板和本机连接。 |
+| [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) 和 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/build) | 用量查询工具和客户端交互卡片的协议依据。 |
+
+云账户查询使用百度智能云、阿里云、腾讯云和火山引擎的官方 SDK。依赖版本见 [requirements.txt](requirements.txt)，仓库另保留[百度智能云 SDK 许可](licenses/baidu-bce-sdk-Apache-2.0.txt)和[腾讯云 SDK 许可](licenses/tencentcloud-sdk-python-Apache-2.0.txt)。
