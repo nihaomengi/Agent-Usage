@@ -355,6 +355,157 @@ class Sources(Fixture):
         self.assertEqual(rows["openai"]["used"], 0.03)
         self.assertEqual(rows["custom"]["remaining"], 17)
 
+    def test_panel_groups_follow_attached_commits_and_manual_refresh(self):
+        self.add(sample(id="a"), sample(id="b", project="/next", model="second"))
+        view(self.db)
+        # 使用独立文件模拟附加的 CC Switch 账本，不读取用户的实际配置。
+        path = self.root / "attached.db"
+        extra = sqlite3.connect(path)
+        self.addCleanup(extra.close)
+        extra.execute("create table changes (n integer)")
+        self.db.execute("attach database ? as cc", (str(path),))
+        groups = mcp.PanelGroups(self.db)
+        queries = []
+        self.db.set_trace_callback(lambda sql: queries.append(sql) if "group by bucket,day" in sql else None)
+        self.addCleanup(self.db.set_trace_callback, None)
+
+        def read(fresh=False, **filters):
+            params = {
+                "name": "agent_usage_dashboard", "arguments": query(**filters),
+                "_meta": {"io.github.nihaomengi/usage-panel": 1, "io.github.nihaomengi/fresh": int(fresh)},
+            }
+            return mcp.handle(self.db, "tools/call", params, groups=groups)["structuredContent"]
+
+        full = read()
+        part = read(project_id=mcp.short_id("/next"), model="second")
+        self.assertEqual(part["summary"]["tokens"], 120)
+        self.assertEqual(part["projects"], full["projects"])
+        self.assertEqual(len(queries), 1)
+        with extra:
+            extra.execute("insert into changes values(1)")
+        self.assertEqual(read(), full)
+        self.assertEqual(len(queries), 2)
+        self.assertEqual(read(fresh=True), full)
+        self.assertEqual(len(queries), 3)
+        peer = database()
+        self.addCleanup(peer.close)
+        with peer:
+            insert(peer, [sample(id="c")])
+        self.assertEqual(read()["summary"]["records"], 3)
+        self.assertEqual(read(from_time="01:00", to_time="01:05")["summary"]["records"], 0)
+        self.assertEqual(read(agent="another")["summary"]["records"], 0)
+        self.assertEqual(len(queries), 6)
+        groups.limit = 1
+        self.assertEqual(read()["summary"]["records"], 3)
+        self.assertEqual(read()["summary"]["records"], 3)
+        self.assertEqual(len(queries), 8)
+
+    def test_panel_conversation_tree_paging_and_project_scope(self):
+        # 同一标题或同一模型不代表同一次对话；排行上限也不能截断项目栏和整条对话的金额。
+        common = dict(agent="DeepSeek Harness", project="/private/work", model="gpt-4o")
+        self.add(*(sample(id=f"x{i}", session_id=f"raw-{i}", **common) for i in range(108)))
+        self.add(sample(id="elsewhere", agent=common["agent"], session_id="raw-0", project="elsewhere"))
+        view(self.db)
+        meta = {"io.github.nihaomengi/usage-panel": 1, "io.github.nihaomengi/conversations": {}}
+        params = dict(name="agent_usage_dashboard", arguments=query(dimension="session"), _meta=meta)
+        page = mcp.handle(self.db, "tools/call", params)["structuredContent"]
+        self.assertNotIn("raw-", json.dumps(page))
+        self.assertNotIn("/private", json.dumps(page))
+        self.assertEqual(len(page["rows"]), 15)
+        project = next(p for p in page["projects"] if p["name"] == "work")
+        rows = project["conversations"]
+        self.assertEqual(len(rows), 108)
+        self.assertEqual(sum(s["tokens"] for s in rows), project["tokens"])
+        self.assertAlmostEqual(sum(s["usd"] for s in rows), project["usd"])
+        refs = [mcp.short_id(f"raw-{i}") for i in range(108)]
+        args = query(session=refs[0], project_id=project["id"], limit=100)
+        params = dict(name="agent_usage_session", arguments=args, _meta=meta)
+        meta["io.github.nihaomengi/conversations"] = {"family": refs, "offset": 100}
+        tail = mcp.handle(self.db, "tools/call", params)["structuredContent"]
+        self.assertEqual(len(tail["items"]), 8)
+        self.assertEqual(tail["offset"], 100)
+        self.assertEqual(tail["summary"]["records"], 108)
+        self.assertEqual(tail["summary"]["tokens"], project["tokens"])
+        self.assertAlmostEqual(tail["summary"]["priced_subtotal_usd"], project["usd"])
+        self.assertEqual(tail["projects"], page["projects"])
+        for invalid in ({"offset": -1}, {"family": ["not-allowed"]}, {"family": []}):
+            meta["io.github.nihaomengi/conversations"] = invalid
+            self.assertTrue(mcp.handle(self.db, "tools/call", params)["isError"])
+
+    def test_project_panel_keeps_rail_and_scopes_a_shared_session(self):
+        paths = ["/private/a/demo", "/private/b/demo"]
+        self.add(sample(id="a", project=paths[0], model="gpt-4o"),
+                 sample(id="b", project=paths[1], model="gpt-4o"),
+                 sample(id="c", project=paths[1], model="gpt-4o-mini"))
+        view(self.db)
+        data, _ = mcp.call(self.db, "agent_usage_dashboard", query(), panel=True)
+        self.assertNotIn("private", json.dumps(data))
+        self.assertEqual([r["name"] for r in data["projects"]], ["demo", "demo"])
+        self.assertEqual(len(set(r["id"] for r in data["projects"])), 2)
+        self.assertEqual(sum(r["tokens"] for r in data["projects"]), data["summary"]["tokens"])
+        part = query(project_id=mcp.short_id(paths[1]), model="gpt-4o")
+        cur, _ = mcp.call(self.db, "agent_usage_dashboard", part, panel=True)
+        self.assertEqual(cur["projects"], data["projects"])
+        self.assertEqual(cur["summary"]["records"], 1)
+        self.assertAlmostEqual(sum(cur["summary"]["costs"].values()), cur["summary"]["priced_subtotal_usd"])
+        args = dict(part, session=cur["rankings"]["session"][0]["label"])
+        detail, _ = mcp.call(self.db, "agent_usage_session", args, panel=True)
+        self.assertEqual(len(detail["items"]), 1)
+        self.assertEqual(detail["summary"]["tokens"], cur["summary"]["tokens"])
+        self.assertEqual(len(detail["projects"]), 2)
+        missing, _ = mcp.call(self.db, "agent_usage_dashboard", query(project_id="f"*12), panel=True)
+        self.assertEqual(missing["summary"]["records"], 0)
+
+    def test_panel_custom_window_and_session_boundaries(self):
+        times = (
+            "2026-03-14T22:29:59", "2026-03-14T22:30:00",
+            "2026-03-15T00:00:00", "2026-03-16T01:15:59", "2026-03-16T01:16:00",
+        )
+        self.add(*(sample(id=f"at{i}", timestamp=at) for i, at in enumerate(times)))
+        view(self.db)
+        args = query(to="2026-03-16", from_time="22:30", to_time="01:15")
+        doc, _ = mcp.call(self.db, "agent_usage_dashboard", args, panel=True)
+        self.assertEqual([p["records"] for p in doc["trend"]], [1, 1, 1])
+        row = doc["rankings"]["session"][0]
+        detail, _ = mcp.call(self.db, "agent_usage_session", dict(args, session=row["label"]))
+        self.assertEqual(detail["summary"]["tokens"], row["tokens"])
+        self.assertEqual([r["stamp"] for r in detail["items"]], [
+            int(dt.datetime.fromisoformat(t).timestamp()) for t in times[-2:0:-1]
+        ])
+        minute = query(from_time="22:30", to_time="22:30")
+        doc, _ = mcp.call(self.db, "agent_usage_dashboard", minute, panel=True)
+        self.assertEqual(doc["summary"]["records"], 1)
+        for bad in [query(from_time="22:30"), dict(minute, to_time="22:29"), dict(minute, to_time="24:00")]:
+            with self.assertRaises(ValueError):
+                mcp.call(self.db, "agent_usage_dashboard", bad)
+        long_range = {"from": "2026-02-01", "to": "2026-03-16"}
+        panel, _ = mcp.call(self.db, "agent_usage_dashboard", long_range, panel=True)
+        basic, _ = mcp.call(self.db, "agent_usage_dashboard", long_range)
+        self.assertEqual((len(panel["trend"]), len(basic["trend"])), (44, 31))
+        self.assertEqual(panel["summary"]["records"], 5)
+
+    def test_panel_rankings_keep_sessions_distinct_without_raw_paths(self):
+        for index in (1, 2):
+            self.add(sample(id=f"r{index}", agent="DeepSeek Harness",
+                            session_id=f"secret-sid-{index}", project="D:\\private\\光学平台\\"))
+        view(self.db)
+        params = dict(name="agent_usage_dashboard", arguments=query(dimension="model"))
+        normal = mcp.handle(self.db, "tools/call", params)["structuredContent"]
+        self.assertNotIn("rankings", normal)
+        params["_meta"] = {"io.github.nihaomengi/usage-panel": 1}
+        result = mcp.handle(self.db, "tools/call", params)
+        doc = result["structuredContent"]
+        self.assertEqual(doc["rows"], normal["rows"])
+        self.assertEqual(set(doc["rankings"]), set(mcp.DIMS))
+        rows = doc["rankings"]["session"]
+        self.assertEqual([r["projectName"] for r in rows], ["光学平台"] * 2)
+        self.assertEqual(len({r["label"] for r in rows}), 2)
+        self.assertEqual(len({r["sessionRef"] for r in rows}), 2)
+        self.assertNotIn("secret-sid", json.dumps(result))
+        self.assertNotIn("private", json.dumps(result))
+        detail, _ = mcp.call(self.db, "agent_usage_session", query(session=rows[1]["label"]))
+        self.assertEqual(detail["summary"]["records"], 1)
+
     def test_mcp_query_privacy_and_resources(self):
         self.add(sample())
         view(self.db)

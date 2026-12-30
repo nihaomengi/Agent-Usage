@@ -151,11 +151,13 @@ agent-usage.exe prices --force
 
 ## DeepSeek Harness 原生插件
 
-推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件 → 添加插件」中输入 [`dsh-agent-usage-panel@1.0.1`](https://www.npmjs.com/package/dsh-agent-usage-panel/v/1.0.1)，确认安装并启用。
+推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件 → 添加插件」中输入 [`dsh-agent-usage-panel@1.0.11`](https://www.npmjs.com/package/dsh-agent-usage-panel/v/1.0.11)，确认安装并启用。
 
-如需搜索安装，在「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.1/dsh-agent-usage-panel-1.0.1.tgz)。
+如需搜索安装，在「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.11/dsh-agent-usage-panel-1.0.11.tgz)。
 
-独立模式直接读取本机 Harness 会话。要复用本工作台的多 Agent 账本和额度快照，请参考 [Windows 绑定版](plugins/deepseek-harness/README.md)。两个面板只需启用一个，原有 MCP 工具可以同时保留。
+新版面板可直接读取本机 Harness 会话，按项目、对话、子任务和请求查看消耗，支持多币种换算。绑定 [Agent Usage 1.4.1 Windows 版](https://github.com/nihaomengi/Agent-Usage/releases/tag/v1.4.1) 后，可在面板的「接入设置」里使用本机账号中心，并查询多个平台的额度。参见[独立插件的绑定说明](https://github.com/nihaomengi/dsh-agent-usage-panel/blob/v1.0.11/README.md#额度与接入设置)。
+
+原有 [Windows 侧栏插件](plugins/deepseek-harness/README.md) 可继续使用。两个面板只需启用一个，原有 MCP 工具可以同时保留。
 
 ## 插件接入
 

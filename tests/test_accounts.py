@@ -99,6 +99,36 @@ class Accounts(unittest.TestCase):
         )
         self.assertFalse(accounts.saved(self.db, "deepseek"))
 
+    def test_panel_account_operations_and_read_only_projection(self):
+        from usage import mcp
+
+        request = dict(id="deepseek", action="once", fields=self.fields)
+        with patch.object(quotas, "get", return_value=self.result) as get:
+            for change in (dict(id="gateway-other"), dict(url="https://example.org"),
+                           dict(action="login"), dict(action="forget"), dict(fields={"token": " "})):
+                with self.assertRaises(ValueError):
+                    accounts.panel_action(self.db, {**request, **change})
+            get.assert_not_called()
+            self.assertTrue(accounts.panel_action(self.db, request)["ok"])
+            get.assert_called_once()
+        self.assertFalse(accounts.saved(self.db, "deepseek"))
+        normal, _ = mcp.call(self.db, "agent_usage_quota", {})
+        self.assertNotIn("accounts", normal)
+        response = mcp.handle(self.db, "tools/call", {
+            "name": "agent_usage_quota", "arguments": {},
+            "_meta": {"io.github.nihaomengi/usage-panel": 1},
+        })
+        self.assertTrue(response["structuredContent"]["accounts"])
+        doc, rendered = mcp.call(self.db, "agent_usage_quota", {"provider": "deepseek"}, panel=True)
+        self.assertTrue(any(p["id"] == "deepseek" for p in doc["accounts"]))
+        self.assertEqual(len(doc["items"]), 1)
+        item = doc["items"][0]
+        self.assertEqual((item["recharged"], item["granted"], item["remaining"]), (90, 3.04, 93.04))
+        self.assertNotIn(self.key, rendered)
+        self.assertNotIn("variable", rendered)
+        with self.assertRaises(ValueError):
+            mcp.call(self.db, "agent_usage_quota", {"action": "save"}, panel=True)
+
     def test_no_save_empty_response_and_forbidden_inputs(self):
         with patch.object(quotas, "get", return_value=self.result):
             self.assertTrue(self.act("once")["ok"])

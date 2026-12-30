@@ -5,10 +5,8 @@ import json
 import math
 import re
 import time
-import urllib.request
 import zlib
 from bisect import bisect_right
-from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from functools import lru_cache
 
@@ -44,6 +42,9 @@ create table if not exists price_lock(id integer primary key,until_at integer);
 
 
 def fetch(url):
+    # 本地统计每次启动都读取价目表，仅在线更新时才需要 HTTP 和线程池。
+    import urllib.request
+
     req = urllib.request.Request(
         url, headers={"User-Agent": "Agent-Usage/1.1", "Accept": "application/json"}
     )
@@ -147,6 +148,8 @@ def status(db):
 
 def update(db, force=False, download=fetch, now=None):
     """按本地自然日更新。应用、定时任务并发时只允许一个下载者，失败时每小时可重试。"""
+    from concurrent.futures import ThreadPoolExecutor
+
     now = int(now or time.time())
     today = str(dt.date.fromtimestamp(now))
     with db:

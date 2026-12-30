@@ -55,6 +55,11 @@ def snapshot(db, q, *, owner=None):
             body[key] = float(
                 number(q[key], 10**12, -(10**12) if key != "limit" else 0)
             )
+    # 仅官方查询的 DeepSeek 余额保留充值、赠送分项。不要从自由文本或其他平台推断。
+    if owner == "deepseek":
+        for k in ("recharged", "granted"):
+            if k in q:
+                body[k] = float(number(q[k], 10**12, -(10**12)))
     for k in ("source", "account", "bucket", "window", "group", "amount_unit"):
         if q.get(k):
             body[k] = field(q[k])
@@ -222,6 +227,8 @@ def query(kind, name, key, custom=None, fetch=get):
                 "source": "DeepSeek",
                 "unit": a["currency"],
                 "remaining": a["total_balance"],
+                "recharged": a["topped_up_balance"],
+                "granted": a["granted_balance"],
                 "note": "充值 "
                 + str(a["topped_up_balance"])
                 + " · 赠送 "

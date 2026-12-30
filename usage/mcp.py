@@ -6,8 +6,7 @@ import json
 import sys
 from . import VERSION
 from .store import ROOT, database, view
-from .report import DIMS, report, details
-from .quotas import balances
+from .report import DIMS, PanelGroups, report, details
 
 WIDGET = "ui://agent-usage/overview.html"
 MIME = "text/html;profile=mcp-app"
@@ -72,6 +71,17 @@ def tools():
                     "description": "例如 Gemini CLI、Antigravity 或 Codex",
                 },
             }
+        if suffix in ("dashboard", "session"):
+            fields["project_id"] = {
+                "type": "string", "pattern": "^[0-9a-f]{12}$",
+                "description": "从项目列表取得的项目短引用",
+            }
+            for key, label_time in (("from_time", "开始"), ("to_time", "结束")):
+                fields[key] = {
+                    "type": "string",
+                    "description": f"本地{label_time}时分 HH:MM，起止成对指定，含结束分钟",
+                    "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+                }
         if suffix in ("table", "dashboard"):
             fields["dimension"] = {
                 "type": "string",
@@ -154,7 +164,7 @@ def points_text(row):
     )
 
 
-def call(db, name, args):
+def call(db, name, args, *, panel=False, groups=None, conversation=None):
     spec = next((t for t in tools() if t["name"] == name), None)
     if not spec or not isinstance(args, dict):
         raise ValueError("未知工具")
@@ -186,7 +196,10 @@ def call(db, name, args):
         )
         return data, json.dumps(data, ensure_ascii=False)
     if suffix == "quota":
-        records = balances(db)["items"]
+        from .quotas import balances
+
+        snapshot = balances(db)
+        records = snapshot["items"]
         for k in ("provider", "model"):
             needle = args.get(k, "").lower()
             if not needle:
@@ -223,6 +236,17 @@ def call(db, name, args):
             "items": records,
             "warning": "快照按 at 记录。expired 或 disabled 时当前额度未知或不可用。shared 是整组共用，不能逐模型累加。seconds_left 为重置剩余秒数。",
         }
+        if panel:
+            # 面板只显示预设平台的接入状态。不要把用户的网关、账号标识或凭据发到前端。
+            from .accounts import CONSOLES
+            from .store import preferences
+
+            keys = ("id", "name", "kind", "host", "note", "url", "saved", "legacy", "login")
+            data["accounts"] = [
+                {key: row[key] for key in keys if key in row}
+                for row in snapshot["accounts"] if row["id"] in CONSOLES
+            ]
+            data.update(canSave=snapshot["canSave"], fx=preferences(db)["fx"])
         return data, json.dumps(data, ensure_ascii=False)
     end = dt.date.fromisoformat(args["to"]) if args.get("to") else dt.date.today()
     start = (
@@ -235,25 +259,54 @@ def call(db, name, args):
     dim = q.get("dimension", "model")
     # 趋势默认覆盖单日全部 24 个小时，不沿用表格只取前 15 行的限制。
     cap = q.get("limit", 100 if suffix == "trend" else 15)
-    doc = report(db, q)
+    project_id = q.get("project_id")
+    if project_id is not None and (
+        len(project_id) != 12 or any(ch not in "0123456789abcdef" for ch in project_id)
+    ):
+        raise ValueError("无效的项目引用")
+    # 新面板扩展只传短引用和分页位置，MCP 普通调用保持原有 schema、响应和条数上限。
+    enabled = panel and isinstance(conversation, dict)
+    family = conversation.get("family") if enabled else None
+    offset = conversation.get("offset", 0) if enabled else 0
+    if type(offset) is not int or not 0 <= offset <= 10_000_000:
+        raise ValueError("请求分页位置无效")
+    if family is not None and (
+        not isinstance(family, list) or not 1 <= len(family) <= 4096
+        or any(not isinstance(v, str) or len(v) != 12 or any(c not in "0123456789abcdef" for c in v) for v in family)
+    ):
+        raise ValueError("对话引用无效")
+    doc = report(
+        db, q, project_key=short_id if panel or project_id else None,
+        groups_cache=groups if panel else None, conversations=enabled,
+    )
     data = {
         "from": str(start),
         "to": str(end),
         "summary": compact(doc["summary"]),
         "note": "费用为逐记录上报金额加其余已定价估算，未定价单列，缓存和推理分别包含在输入和输出中。积分按平台独立统计，缺 Token 的记录只计积分和次数。",
     }
+    if panel:
+        data["projects"] = doc["projects"]
+        data["fx"] = doc["fx"]
     if suffix == "session":
-        sid = next(
-            (
-                s["key"]
-                for s in doc["groups"]["session"]
-                if s["sid"] and short_id(s["key"]) == args.get("session")
-            ),
-            None,
-        )
-        if not sid:
-            raise ValueError("该时段中找不到会话。请先按 session 查询排行")
-        q["session"] = sid
+        if family:
+            refs = set(family)
+            keys = [s["key"] for s in doc["groups"]["session"] if s["sid"] and
+                    s["agent"] == "DeepSeek Harness" and short_id(s["sid"]) in refs]
+            if not keys or args.get("session") not in refs:
+                raise ValueError("此项目和时段中找不到该对话")
+            q["_panel_sessions"] = keys
+        else:
+            sid = next((s["key"] for s in doc["groups"]["session"]
+                        if s["sid"] and short_id(s["key"]) == args.get("session")), None)
+            if not sid:
+                raise ValueError("该时段中找不到会话。请先按 session 查询排行")
+            q["session"] = sid
+        if enabled:
+            data["offset"] = offset
+        # 会话可能跨项目切换目录。二次汇总和逐条查询都必须带上同一个原始项目键。
+        if project_id:
+            q["project"] = doc["groups"]["project"][0]["key"]
         doc = report(db, q)
         data["summary"] = compact(doc["summary"])
         data["items"] = [
@@ -283,10 +336,19 @@ def call(db, name, args):
                     "unmetered",
                 )
             }
-            for r in details(db, {**q, "limit": cap})["items"]
+            for r in details(db, {**q, "limit": cap, "offset": offset})["items"]
         ]
+    if panel:
+        # 分项在账本内以十亿分之一美元累加，上报金额无单价拆分，单独展示。
+        data["summary"]["costs"] = {
+            key: doc["summary"][key] / 1e9
+            for key in ("cost_in", "cost_read", "cost_write", "cost_out", "reported")
+        }
     if suffix in ("trend", "dashboard"):
-        points = doc["trend"][-(cap if suffix == "trend" else 31) :]
+        # 面板使用完整区间绘图。其他 MCP 客户端继续沿用原来的返回条数。
+        points = doc["trend"]
+        if not panel or suffix != "dashboard":
+            points = points[-(cap if suffix == "trend" else 31) :]
         data["trend_truncated"] = len(points) < len(doc["trend"])
         data["grain"] = doc["grain"]
         data["trend"] = [
@@ -305,19 +367,32 @@ def call(db, name, args):
         ]
     if suffix in ("table", "dashboard", "session"):
 
-        def label(k):
-            if dim == "session":
-                return short_id(k) if k.split("\x1f")[-1] else "缺少会话 ID"
-            return (
-                k.replace("\\", "/").split("/")[-1] + " · " + short_id(k)[:5]
-                if dim == "project"
-                else k
-            )
+        def ranking(kind):
+            # 账本一次聚合已生成所有维度。只在本机面板请求时复用，常规 MCP 表格仍返回原有结构。
+            rows = []
+            for row in doc["groups"][kind][:cap]:
+                key = row["key"]
+                item = compact(row)
+                if kind == "session":
+                    key = short_id(key) if row["sid"] else "缺少会话 ID"
+                    if panel:
+                        # 仅传目录末段。短引用供插件匹配宿主的标题缓存，绝不返回原始会话 ID。
+                        leaf = (row["project"] or "").replace("\\", "/").rstrip("/").split("/")[-1]
+                        item["projectName"] = leaf[:128] if not leaf.endswith(":") else ""
+                        item["agent"] = row["agent"]
+                        if row["agent"] == "DeepSeek Harness" and row["sid"]:
+                            item["sessionRef"] = short_id(row["sid"])
+                elif kind == "project":
+                    key = key.replace("\\", "/").split("/")[-1] + " · " + short_id(key)[:5]
+                rows.append(dict(label=key, **item))
+            return rows
 
         data["dimension"] = dim
-        data["rows"] = [
-            dict(label=label(r["key"]), **compact(r)) for r in doc["groups"][dim][:cap]
-        ]
+        data["rows"] = ranking(dim)
+        if panel and suffix == "dashboard":
+            data["rankings"] = {
+                kind: data["rows"] if kind == dim else ranking(kind) for kind in DIMS
+            }
     text = json.dumps(data, ensure_ascii=False)
     if suffix in ("table", "dashboard"):
         lines = [
@@ -334,7 +409,7 @@ def call(db, name, args):
     return data, text
 
 
-def handle(db, method, params):
+def handle(db, method, params, *, groups=None):
     if method == "initialize":
         protocol = params.get("protocolVersion")
         return {
@@ -366,7 +441,18 @@ def handle(db, method, params):
         }
     if method == "tools/call":
         try:
-            data, text = call(db, params["name"], params.get("arguments", {}))
+            # 可选的界面扩展不改变工具参数或默认响应。旧服务端会忽略 _meta。
+            meta = params.get("_meta")
+            panel = (
+                params["name"] in ("agent_usage_dashboard", "agent_usage_session", "agent_usage_quota")
+                and isinstance(meta, dict)
+                and meta.get("io.github.nihaomengi/usage-panel") == 1
+            )
+            if (panel and params["name"] != "agent_usage_quota"
+                    and groups is not None and meta.get("io.github.nihaomengi/fresh") == 1):
+                groups.clear()
+            data, text = call(db, params["name"], params.get("arguments", {}), panel=panel, groups=groups,
+                              conversation=meta.get("io.github.nihaomengi/conversations") if panel else None)
             return {
                 "structuredContent": data,
                 "content": [{"type": "text", "text": text}],
@@ -382,6 +468,7 @@ def handle(db, method, params):
 def run():
     db = database()
     view(db)
+    groups = PanelGroups(db)
     # 每行一条 JSON-RPC 消息。标准输出仅用于协议，避免日志污染插件客户端。
     for line in sys.stdin.buffer:
         response = {"jsonrpc": "2.0", "id": None}
@@ -392,7 +479,7 @@ def run():
             if "id" not in msg:
                 continue
             response["id"] = msg["id"]
-            response["result"] = handle(db, msg["method"], msg.get("params", {}))
+            response["result"] = handle(db, msg["method"], msg.get("params", {}), groups=groups)
         except json.JSONDecodeError:
             response["error"] = {"code": -32700, "message": "Invalid JSON"}
         except LookupError:

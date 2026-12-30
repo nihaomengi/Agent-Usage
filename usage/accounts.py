@@ -244,6 +244,24 @@ def clear(db, k):
     db.execute("delete from snapshots where json_extract(payload,'$.owner')=?", (k,))
 
 
+def panel_action(db, body):
+    """处理一次本机面板操作。仅接受固定官方平台，不能传入 URL、程序或自定义网关。"""
+    if not isinstance(body, dict):
+        raise ValueError()
+    k, op = body.get("id"), body.get("action")
+    if k not in (*quotas.MANDATORY, "gemini", "antigravity") or op not in (
+        "save", "query", "once", "forget"
+    ):
+        raise ValueError()
+    if set(body) != ({"id", "action", "fields"} if op in ("save", "once") else {"id", "action"}):
+        raise ValueError()
+    if k == "antigravity" and op != "query":
+        raise ValueError()
+    if op in ("save", "once"):
+        validate(k, body["fields"])
+    return action(db, body)
+
+
 def action(db, body):
     k, mode = body.get("id"), body.get("action")
     if not isinstance(k, str):
