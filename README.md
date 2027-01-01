@@ -153,11 +153,13 @@ agent-usage.exe prices --force
 
 推荐使用 [Agent Usage Panel](https://github.com/nihaomengi/dsh-agent-usage-panel)。在 Harness 的「插件 → 添加插件」中输入 [`dsh-agent-usage-panel`](https://www.npmjs.com/package/dsh-agent-usage-panel)，确认安装最新稳定版并启用。
 
-如需搜索安装，在「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.12/dsh-agent-usage-panel-1.0.12.tgz)。
+如需搜索安装，在「插件」中启用「自定义插件索引」，进入「发现」添加[公开索引](https://raw.githubusercontent.com/nihaomengi/dsh-agent-usage-panel/main/index.json)，搜索 `dsh-agent-usage-panel` 并安装。也可以直接在「添加插件」粘贴[安装包地址](https://github.com/nihaomengi/dsh-agent-usage-panel/releases/download/v1.0.13/dsh-agent-usage-panel-1.0.13.tgz)。
 
-新版面板可直接读取本机 Harness 会话，按项目、对话、子任务和请求查看消耗，支持多币种换算。绑定 [Agent Usage 1.4.1 Windows 版](https://github.com/nihaomengi/Agent-Usage/releases/tag/v1.4.1) 后，可在面板的「接入设置」里使用本机账号中心，并查询多个平台的额度。参见[独立插件的绑定说明](https://github.com/nihaomengi/dsh-agent-usage-panel/blob/v1.0.12/README.md#额度与接入设置)。
+[查看 1.0.13 功能截图](https://github.com/nihaomengi/dsh-agent-usage-panel/blob/v1.0.13/README.md#功能截图) · [反馈问题或建议功能](https://github.com/nihaomengi/dsh-agent-usage-panel/issues/new)
 
-从插件 1.0.12 起，各环境在运行时[自动更新本地价格](https://github.com/nihaomengi/dsh-agent-usage-panel/blob/v1.0.12/README.md#每个环境自动更新模型价格)。独立模式读取 DeepSeek 官方价目，绑定模式调用本机 `prices` 命令并与工作台按日去重。断网保留上次报价，关闭应用后下次启动补查，无需另设 Codex 定时任务。
+面板可直接读取本机 Harness 会话，从项目、对话和子任务查到单次请求，按模型核对 Token、缓存与费用。可自选分钟级时段、切换币种和查询余额。绑定 [Agent Usage 1.4.1 Windows 版](https://github.com/nihaomengi/Agent-Usage/releases/tag/v1.4.1) 后，可在面板的「接入设置」里使用本机账号中心，并查询多个平台的额度。参见[独立插件的绑定说明](https://github.com/nihaomengi/dsh-agent-usage-panel/blob/v1.0.13/README.md#额度与接入设置)。
+
+从插件 1.0.12 起，各环境在运行时[自动更新本地价格](https://github.com/nihaomengi/dsh-agent-usage-panel/blob/v1.0.13/README.md#每个环境自动更新模型价格)。独立模式读取 DeepSeek 官方价目，绑定模式调用本机 `prices` 命令并与工作台按日去重。断网保留上次报价，关闭应用后下次启动补查，无需另设 Codex 定时任务。
 
 原有 [Windows 侧栏插件](plugins/deepseek-harness/README.md) 可继续使用。两个面板只需启用一个，原有 MCP 工具可以同时保留。
 
